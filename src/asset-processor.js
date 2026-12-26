@@ -271,7 +271,7 @@
 
     if (preset === "sprite_2d") {
       var size = Number(opts.spriteSize) || 128;
-      if (size !== 64 && size !== 128 && size !== 256) size = 128;
+      if (size !== 64 && size !== 128 && size !== 256 && size !== 512) size = 128;
       var align = opts.align === "center" ? "center" : "bottom-center";
       var pad = Math.max(2, Math.round(size * 0.04));
       var innerW = size - pad * 2;
@@ -303,6 +303,65 @@
     };
   }
 
+  /**
+   * Computes intermediate halving dimensions so no single downscale step shrinks >2x.
+   * Pure function (testable in Node.js without DOM).
+   */
+  function computeDownscaleSteps(srcW, srcH, dstW, dstH) {
+    var curW = Math.max(1, Math.round(Number(srcW) || 1));
+    var curH = Math.max(1, Math.round(Number(srcH) || 1));
+    var targetW = Math.max(1, Math.round(Number(dstW) || 1));
+    var targetH = Math.max(1, Math.round(Number(dstH) || 1));
+    var steps = [];
+
+    while (curW > targetW * 2 || curH > targetH * 2) {
+      curW = Math.max(targetW, Math.round(curW / 2));
+      curH = Math.max(targetH, Math.round(curH / 2));
+      if (curW === targetW && curH === targetH) break;
+      steps.push({ width: curW, height: curH });
+    }
+    return steps;
+  }
+
+  /**
+   * Progressive 50% halving downscale with high-quality smoothing to prevent blur/aliasing
+   * when shrinking large illustrations (e.g., 1728x2304 -> 256x256).
+   */
+  function drawDownscaledProgressive(srcCanvas, sx, sy, sw, sh, dstCtx, dx, dy, dstW, dstH) {
+    var steps = computeDownscaleSteps(sw, sh, dstW, dstH);
+    if (steps.length === 0) {
+      dstCtx.imageSmoothingEnabled = true;
+      if ("imageSmoothingQuality" in dstCtx) dstCtx.imageSmoothingQuality = "high";
+      dstCtx.drawImage(srcCanvas, sx, sy, sw, sh, dx, dy, dstW, dstH);
+      return;
+    }
+
+    var curCanvas = document.createElement("canvas");
+    curCanvas.width = steps[0].width;
+    curCanvas.height = steps[0].height;
+    var curCtx = curCanvas.getContext("2d");
+    curCtx.clearRect(0, 0, curCanvas.width, curCanvas.height);
+    curCtx.imageSmoothingEnabled = true;
+    if ("imageSmoothingQuality" in curCtx) curCtx.imageSmoothingQuality = "high";
+    curCtx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, curCanvas.width, curCanvas.height);
+
+    for (var i = 1; i < steps.length; i++) {
+      var nextCanvas = document.createElement("canvas");
+      nextCanvas.width = steps[i].width;
+      nextCanvas.height = steps[i].height;
+      var nextCtx = nextCanvas.getContext("2d");
+      nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+      nextCtx.imageSmoothingEnabled = true;
+      if ("imageSmoothingQuality" in nextCtx) nextCtx.imageSmoothingQuality = "high";
+      nextCtx.drawImage(curCanvas, 0, 0, curCanvas.width, curCanvas.height, 0, 0, nextCanvas.width, nextCanvas.height);
+      curCanvas = nextCanvas;
+    }
+
+    dstCtx.imageSmoothingEnabled = true;
+    if ("imageSmoothingQuality" in dstCtx) dstCtx.imageSmoothingQuality = "high";
+    dstCtx.drawImage(curCanvas, 0, 0, curCanvas.width, curCanvas.height, dx, dy, dstW, dstH);
+  }
+
   function buildOutputFilename(options) {
     var opts = options || {};
     var preset = opts.preset || "trellis_1024";
@@ -311,7 +370,7 @@
       base = "asset_trellis_1024";
     } else if (preset === "sprite_2d") {
       var sz = Number(opts.spriteSize) || 128;
-      if (sz !== 64 && sz !== 128 && sz !== 256) sz = 128;
+      if (sz !== 64 && sz !== 128 && sz !== 256 && sz !== 512) sz = 128;
       base = "asset_sprite_" + sz;
     } else {
       base = opts.trimEnabled !== false ? "asset_trimmed" : "asset_processed";
@@ -396,18 +455,33 @@
     cleanCanvas.height = placement.canvasH;
     var cctx = cleanCanvas.getContext("2d");
     cctx.clearRect(0, 0, placement.canvasW, placement.canvasH);
-    cctx.imageSmoothingEnabled = placement.canvasW !== trimBox.width || placement.canvasH !== trimBox.height;
-    cctx.drawImage(
-      workCanvas,
-      trimBox.minX,
-      trimBox.minY,
-      trimBox.width,
-      trimBox.height,
-      placement.dx,
-      placement.dy,
-      placement.drawW,
-      placement.drawH
-    );
+    if (placement.drawW < trimBox.width || placement.drawH < trimBox.height) {
+      drawDownscaledProgressive(
+        workCanvas,
+        trimBox.minX,
+        trimBox.minY,
+        trimBox.width,
+        trimBox.height,
+        cctx,
+        placement.dx,
+        placement.dy,
+        placement.drawW,
+        placement.drawH
+      );
+    } else {
+      cctx.imageSmoothingEnabled = false;
+      cctx.drawImage(
+        workCanvas,
+        trimBox.minX,
+        trimBox.minY,
+        trimBox.width,
+        trimBox.height,
+        placement.dx,
+        placement.dy,
+        placement.drawW,
+        placement.drawH
+      );
+    }
 
     var pixelatedCanvas = cfg.pixelateEnabled
       ? buildPixelatedCanvas(cleanCanvas, cfg.pixelHeight || 64)
@@ -482,8 +556,16 @@
     var dx = Math.round((pw - drawW) / 2);
     var dy = Math.round((ph - drawH) / 2);
 
-    ctx.imageSmoothingEnabled = !opts.pixelated && !opts.eyedropperMode;
-    ctx.drawImage(assetCanvas, dx, dy, drawW, drawH);
+    var isUpscaling = drawW > assetCanvas.width || drawH > assetCanvas.height;
+    var crispNearest = Boolean(isUpscaling || opts.pixelated || opts.eyedropperMode);
+
+    if (crispNearest) {
+      // Prevent bilinear blur when displaying 64/128/256 sprites enlarged on the preview stage
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(assetCanvas, dx, dy, drawW, drawH);
+    } else {
+      drawDownscaledProgressive(assetCanvas, 0, 0, assetCanvas.width, assetCanvas.height, ctx, dx, dy, drawW, drawH);
+    }
 
     // Subtle safe-guide frame on transparent/checkerboard for TRELLIS.2 preset
     if (!opts.eyedropperMode && opts.showBounds) {
@@ -495,7 +577,14 @@
       ctx.restore();
     }
 
-    return { dx: dx, dy: dy, drawW: drawW, drawH: drawH };
+    return {
+      dx: dx,
+      dy: dy,
+      drawW: drawW,
+      drawH: drawH,
+      zoomRatio: drawW / assetCanvas.width,
+      crispNearest: crispNearest
+    };
   }
 
   function canvasToPngBlob(canvas) {
@@ -528,6 +617,7 @@
     floodFillRemoveBackground: floodFillRemoveBackground,
     computeAlphaBoundingBox: computeAlphaBoundingBox,
     computePlacementRect: computePlacementRect,
+    computeDownscaleSteps: computeDownscaleSteps,
     buildOutputFilename: buildOutputFilename,
     buildPixelatedCanvas: buildPixelatedCanvas,
     buildProcessedAssetCanvas: buildProcessedAssetCanvas,

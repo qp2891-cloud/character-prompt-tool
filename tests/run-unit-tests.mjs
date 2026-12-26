@@ -638,4 +638,26 @@ test("v0.3 trim bounding box and placement coordinates (TRELLIS 1024 center & 2D
     "asset_sprite_64_pixel_64.png"
   );
   assert.equal(assetProcessor.buildOutputFilename({ preset: "original", trimEnabled: true }), "asset_trimmed.png");
+  assert.equal(assetProcessor.buildOutputFilename({ preset: "sprite_2d", spriteSize: 512 }), "asset_sprite_512.png");
+});
+
+test("v0.3.1 progressive downscale steps never shrink >2x and support 512x512 sprite placement", () => {
+  const steps = assetProcessor.computeDownscaleSteps(1728, 2304, 256, 256);
+  assert.ok(steps.length >= 2);
+  let prevW = 1728;
+  let prevH = 2304;
+  for (const s of steps) {
+    assert.ok(s.width >= prevW / 2 - 1 && s.height >= prevH / 2 - 1);
+    prevW = s.width;
+    prevH = s.height;
+  }
+  assert.ok(prevW <= 512 && prevH <= 512);
+
+  const sprite512 = assetProcessor.computePlacementRect(100, 200, "sprite_2d", {
+    spriteSize: 512,
+    align: "bottom-center"
+  });
+  assert.equal(sprite512.canvasW, 512);
+  assert.equal(sprite512.canvasH, 512);
+  assert.equal(sprite512.dy + sprite512.drawH, 512);
 });

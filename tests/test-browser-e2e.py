@@ -674,6 +674,28 @@ def main():
                 str(sprite_check),
             )
 
+            # Verify crisp nearest-neighbor upscale preview flag on 256x256 sprite & 512x512 export support
+            page.click("#proc-size-256")
+            st_256 = page.evaluate("() => window.CPT.processor.getState()")
+            page.click("#proc-size-512")
+            check_512 = page.evaluate(
+                """async () => {
+                    const blob = await window.CPT.processor.exportPngBlob();
+                    const buf = new Uint8Array(await blob.arrayBuffer());
+                    const view = new DataView(buf.buffer);
+                    return { ihdrW: view.getUint32(16, false), ihdrH: view.getUint32(20, false), filename: window.CPT.processor.getState().filename };
+                }"""
+            )
+            record(
+                "E2E-27d2 v0.3.1 256px preview uses crisp nearest scaling & 512px preset exports 512x512 PNG",
+                st_256["lastPreviewCrispNearest"] is True
+                and check_512["ihdrW"] == 512
+                and check_512["ihdrH"] == 512
+                and check_512["filename"] == "asset_sprite_512.png",
+                f"256_crisp={st_256['lastPreviewCrispNearest']}, 512={check_512}",
+            )
+            page.click("#proc-size-128")
+
             # Toggle pixelation preview ON (64px) + save pixelated
             page.check("#proc-pixelate", force=True)
             page.click("#proc-px-64")

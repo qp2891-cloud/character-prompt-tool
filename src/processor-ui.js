@@ -37,6 +37,7 @@
     size64: document.getElementById("proc-size-64"),
     size128: document.getElementById("proc-size-128"),
     size256: document.getElementById("proc-size-256"),
+    size512: document.getElementById("proc-size-512"),
     alignBottom: document.getElementById("proc-align-bottom"),
     alignCenter: document.getElementById("proc-align-center"),
 
@@ -200,7 +201,8 @@
     [
       [el.size64, 64],
       [el.size128, 128],
-      [el.size256, 256]
+      [el.size256, 256],
+      [el.size512, 512]
     ].forEach(function (pair) {
       if (!pair[0]) return;
       var active = state.spriteSize === pair[1];
@@ -315,7 +317,14 @@
 
     if (el.outputMeta) {
       var modeLabel = state.pixelateEnabled ? " · 픽셀화 " + state.pixelHeight + "px" : "";
-      el.outputMeta.textContent = processed.width + "×" + processed.height + "px 투명 PNG" + modeLabel;
+      var zoomLabel =
+        state.lastPreviewRect &&
+        state.lastPreviewRect.crispNearest &&
+        state.lastPreviewRect.zoomRatio > 1.05 &&
+        !state.pixelateEnabled
+          ? " · 미리보기 " + (Math.round(state.lastPreviewRect.zoomRatio * 10) / 10) + "배 선명 확대"
+          : "";
+      el.outputMeta.textContent = processed.width + "×" + processed.height + "px 투명 PNG" + modeLabel + zoomLabel;
     }
   }
 
@@ -582,7 +591,8 @@
     [
       [el.size64, 64],
       [el.size128, 128],
-      [el.size256, 256]
+      [el.size256, 256],
+      [el.size512, 512]
     ].forEach(function (pair) {
       pair[0].addEventListener("click", function () {
         state.spriteSize = pair[1];
@@ -689,7 +699,9 @@
         bgMode: state.bgMode,
         hasCustomBg: Boolean(state.customBgImage),
         scalePercent: state.scalePercent,
-        filename: AP.buildOutputFilename(state)
+        filename: AP.buildOutputFilename(state),
+        lastPreviewCrispNearest: Boolean(state.lastPreviewRect && state.lastPreviewRect.crispNearest),
+        lastPreviewZoomRatio: state.lastPreviewRect && state.lastPreviewRect.zoomRatio ? state.lastPreviewRect.zoomRatio : 1
       };
     }
   };

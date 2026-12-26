@@ -72,3 +72,17 @@
   - `node --test tests/run-unit-tests.mjs`: **29 PASS / 0 FAIL / 0 SKIP**
   - `python tests/test-browser-e2e.py`: **31 PASS / 0 FAIL / 0 SKIP** *(신규 `E2E-23b` 자동 판단 복귀, `제작 지시문 만들기` 확정 배지·진행 표시줄 연동, 외부 요청 0건, 콘솔/페이지 오류 0건, 모바일 `375px` 가로 넘침 `0px`)*
   - 데스크톱(`1280×900` 빈/활성) 및 모바일(`375×812` 활성) 스크린샷 직접 열람 점검 완료.
+
+
+## v0.3.1 스프라이트 흐림·캐시 버스팅 수정 (2026-12-26)
+
+- 원인:
+  1. `256×256`/`128×128`/`64×64` 스프라이트를 `520×520` 미리보기 캔버스에 확대 표시할 때 `imageSmoothingEnabled = true`가 적용되어 흐릿하게 보임.
+  2. 고해상도 원화(예: `1728×2304`)를 `256×256`으로 한 번에 축소해 선명도가 크게 저하됨.
+  3. GitHub Pages 배포 시 `styles.css`/`src/*.js`에 버전 쿼리가 없어 브라우저가 구버전 CSS를 캐시해 표시함.
+- 수정:
+  - `src/asset-processor.js`: `computeDownscaleSteps` + `drawDownscaledProgressive`(단계적 50% 축소, `imageSmoothingQuality = "high"`), 확대 미리보기 시 Nearest-Neighbor(`imageSmoothingEnabled = false`) 자동 적용, `512×512` 스프라이트 프리셋 추가.
+  - `index.html`, `src/processor-ui.js`: `512×512` 버튼 및 미리보기 확대 배율 표시 추가, `styles.css?v=0.3.1` 및 `src/*.js?v=0.3.1` 캐시 버스팅 적용.
+- 검증 결과:
+  - `node --test tests/run-unit-tests.mjs`: **33 PASS / 0 FAIL / 0 SKIP**
+  - `python tests/test-browser-e2e.py`: **37 PASS / 0 FAIL / 0 SKIP** *(신규 `256px` 선명 확대 플래그 + `512×512` PNG IHDR + `?v=0.3.1` `file://`/한글+공백 경로 로딩 확인, 외부 요청 0건, 콘솔 오류 0건, 모바일 `375px` 넘침 `0px`)*
