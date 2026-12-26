@@ -1946,7 +1946,7 @@ test("v1.1 schema v1.1 backward-compatibly imports v1.0 project.json with defaul
   delete v10.evidence;
   const imported = coreManifest.importProjectJson(JSON.stringify(v10));
   assert.equal(imported.ok, true);
-  assert.equal(imported.project.schemaVersion, "1.1");
+  assert.equal(imported.project.schemaVersion, coreManifest.SCHEMA_VERSION);
   assert.equal(imported.project.sharding.mode, "sharded");
   assert.deepEqual(imported.project.evidence.design, []);
   assert.deepEqual(imported.project.evidence.assets, []);
@@ -2099,4 +2099,268 @@ test("v1.1 analyzeSheetContinuity detects lifted footY (+10px) and duplicate end
   assert.match(fix, /Row 1 Col 4/);
   assert.match(fix, /전체 시트를 다시 그리지 마세요/);
   assert.doesNotMatch(fix, FORBIDDEN_TOOL_RE);
+});
+
+// --- v1.2 Pure JS 3D (.glb/.gltf) Reverse-Verifier Tests ---
+
+function makeV12Glb(opts = {}) {
+  const minY = opts.minY ?? 0;
+  const height = opts.height ?? 1.72;
+  const width = opts.width ?? 0.6;
+  const depth = opts.depth ?? 0.4;
+  const triangleCount = opts.triangleCount ?? 4200;
+  const indexCount = triangleCount * 3;
+  const rootScale = opts.rootScale ?? null;
+  const rootRotation = opts.rootRotation ?? null;
+  const nodeNames = opts.nodeNames ?? ["Socket_Head", "rarm", "larm", "core", "legs", "shell"];
+  const jointNames = opts.jointNames ?? [];
+  const animationClips = opts.animationClips ?? [
+    { name: "Idle", duration: 1.5 },
+    { name: "Walk", duration: 1.0 },
+    { name: "Run", duration: 0.7 },
+    { name: "Action", duration: 0.8 },
+    { name: "Hit", duration: 0.4 }
+  ];
+  const materialCount = opts.materialCount ?? 1;
+  const textureCount = opts.textureCount ?? 1;
+  const chunk0Type = opts.chunk0Type ?? 0x4e4f534a; // "JSON"
+  const magic = opts.magic ?? 0x46546c67; // "glTF"
+  const version = opts.version ?? 2;
+
+  const accessors = [
+    {
+      bufferView: 0,
+      componentType: 5126,
+      count: 8,
+      type: "VEC3",
+      min: [-width / 2, minY, -depth / 2],
+      max: [width / 2, minY + height, depth / 2]
+    },
+    {
+      bufferView: 1,
+      componentType: 5125,
+      count: indexCount,
+      type: "SCALAR"
+    }
+  ];
+
+  const nodes = [];
+  const rootNode = { name: "HeroRoot", mesh: 0, children: [] };
+  if (rootScale) rootNode.scale = rootScale;
+  if (rootRotation) rootNode.rotation = rootRotation;
+  nodes.push(rootNode);
+
+  for (const nm of nodeNames) {
+    const idx = nodes.length;
+    nodes.push({ name: nm });
+    rootNode.children.push(idx);
+  }
+  const jointIndices = [];
+  for (const jn of jointNames) {
+    const idx = nodes.length;
+    nodes.push({ name: jn });
+    jointIndices.push(idx);
+    rootNode.children.push(idx);
+  }
+
+  const animations = animationClips.map((cl, i) => {
+    const accIdx = accessors.length;
+    accessors.push({
+      componentType: 5126,
+      count: 2,
+      type: "SCALAR",
+      min: [0],
+      max: [cl.duration]
+    });
+    return {
+      name: cl.name,
+      samplers: [{ input: accIdx, output: 0 }],
+      channels: [{ sampler: 0, target: { node: 0, path: "translation" } }]
+    };
+  });
+
+  // Only include 8 vertex floats + 36 index bytes in binary buffer for tiny fast synthetic test
+  const hw = width / 2, hd = depth / 2;
+  const verts = new Float32Array([
+    -hw, minY, -hd, hw, minY, -hd, hw, minY, hd, -hw, minY, hd,
+    -hw, minY + height, -hd, hw, minY + height, -hd, hw, minY + height, hd, -hw, minY + height, hd
+  ]);
+  const tris = new Uint32Array([
+    0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
+    0, 4, 5, 0, 5, 1, 2, 6, 7, 2, 7, 3,
+    0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2
+  ]);
+  const binLen = verts.byteLength + tris.byteLength;
+  const gltf = {
+    asset: { version: "2.0" },
+    buffers: [{ byteLength: binLen }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: verts.byteLength },
+      { buffer: 0, byteOffset: verts.byteLength, byteLength: tris.byteLength }
+    ],
+    accessors,
+    materials: Array.from({ length: materialCount }, (_, i) => ({ name: `Mat_${i}` })),
+    textures: Array.from({ length: textureCount }, (_, i) => ({ source: i })),
+    images: Array.from({ length: textureCount }, (_, i) => ({ name: `Tex_${i}`, mimeType: "image/png" })),
+    meshes: [{ name: "HeroMesh", primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    skins: jointIndices.length > 0 ? [{ joints: jointIndices }] : [],
+    nodes,
+    scenes: [{ nodes: [0] }],
+    scene: 0,
+    animations
+  };
+
+  let jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPad = (4 - (jsonBytes.byteLength % 4)) % 4;
+  const jsonPadded = new Uint8Array(jsonBytes.byteLength + jsonPad);
+  jsonPadded.fill(0x20);
+  jsonPadded.set(jsonBytes);
+
+  const totalLen = 12 + 8 + jsonPadded.byteLength + 8 + binLen;
+  const ab = new ArrayBuffer(totalLen);
+  const view = new DataView(ab);
+  view.setUint32(0, magic, true);
+  view.setUint32(4, version, true);
+  view.setUint32(8, totalLen, true);
+  view.setUint32(12, jsonPadded.byteLength, true);
+  view.setUint32(16, chunk0Type, true);
+  new Uint8Array(ab, 20, jsonPadded.byteLength).set(jsonPadded);
+  const binOff = 20 + jsonPadded.byteLength;
+  view.setUint32(binOff, binLen, true);
+  view.setUint32(binOff + 4, 0x004e4942, true);
+  new Uint8Array(ab, binOff + 8, verts.byteLength).set(new Uint8Array(verts.buffer));
+  new Uint8Array(ab, binOff + 8 + verts.byteLength, tris.byteLength).set(new Uint8Array(tris.buffer));
+  return ab;
+}
+
+test("v1.2 valid synthetic .glb passes all 5 contract checks and unlocks Stage 2 Evidence Gate", () => {
+  const ab = makeV12Glb({
+    triangleCount: 4200,
+    minY: 0,
+    height: 1.72,
+    nodeNames: ["Socket_Head", "socket-rarm", "larm_socket", "Bip01_Core", "legs", "shell"],
+    animationClips: [
+      { name: "Idle", duration: 1.6 },
+      { name: "Walk", duration: 1.0 },
+      { name: "Run", duration: 0.7 },
+      { name: "Action", duration: 0.9 },
+      { name: "Hit", duration: 0.4 }
+    ]
+  });
+  const parsed = model3dInspector.parseModelFileData(ab, "hero_valid.glb");
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.triangleCount, 4200);
+  assert.equal(parsed.animationClips.length, 5);
+  assert.equal(parsed.rootTransforms.hasUnappliedScale, false);
+
+  const cRep = model3dInspector.verifyModel3dContract(parsed, {
+    triBudget: 15000,
+    characterRole: "customizable",
+    enforceSockets: true
+  });
+  assert.equal(cRep.status, "PASS", JSON.stringify(cRep.issues));
+  assert.equal(cRep.checks.length, 5);
+  assert.equal(cRep.errorCount, 0);
+  assert.equal(cRep.warnCount, 0);
+
+  const ev = model3dInspector.build3dEvidenceObject(cRep);
+  assert.equal(ev.mode, "3d-glb");
+  assert.equal(ev.result, "PASS");
+  assert.equal(ev.measured.minY, 0);
+  assert.equal(ev.measured.height, 1.72);
+
+  const proj = coreManifest.createDefaultProject();
+  stationVerifiers.recordEvidence(proj, "assets", ev);
+  assert.equal(proj.evidence.assets[0].mode, "3d-glb");
+  const gate = stationVerifiers.evaluateVerificationGate(proj, "assets", {});
+  assert.equal(gate.allowed, true);
+  assert.equal(gate.passEvidenceCount, 1);
+});
+
+test("v1.2 defective synthetic .glb detects all 4+ defects and emits clean 3D fix prompt", () => {
+  const ab = makeV12Glb({
+    triangleCount: 28400,
+    minY: 0.35,
+    height: 2.3,
+    rootScale: [2, 2, 2],
+    nodeNames: ["Socket_Head", "larm", "core", "legs", "shell"], // missing rarm
+    animationClips: [
+      { name: "Idle", duration: 1.2 },
+      { name: "Run", duration: 0.6 },
+      { name: "Action", duration: 0.8 },
+      { name: "Hit", duration: 0 } // zero-duration clip & missing Walk
+    ]
+  });
+  const parsed = model3dInspector.parseModelFileData(ab, "hero_bad.glb");
+  assert.equal(parsed.ok, true);
+  // World-space minY after rootScale=[2,2,2] is 0.7m, height is 4.6m (both clearly out of spec!)
+  const cRep = model3dInspector.verifyModel3dContract(parsed, {
+    triBudget: 15000,
+    characterRole: "customizable",
+    enforceSockets: true
+  });
+  assert.equal(cRep.status, "FAIL");
+  assert.equal(cRep.ok, false);
+  const byId = (id) => cRep.checks.find((c) => c.id === id);
+  assert.equal(byId("poly_material").status, "fail");
+  assert.equal(byId("ground_scale_root").status, "fail");
+  assert.equal(byId("sockets").status, "fail");
+  assert.equal(byId("animations").status, "fail");
+  assert.ok(cRep.summaryMeta.missingSockets.includes("rarm"));
+  assert.ok(cRep.summaryMeta.missingClips.includes("Walk"));
+  assert.ok(cRep.summaryMeta.zeroDurationClips.includes("Hit"));
+  assert.equal(cRep.summaryMeta.rootUnappliedScale, true);
+
+  const fixPrompt = model3dInspector.build3dContractFixPrompt(cRep, coreManifest.createDefaultProject());
+  assert.match(fixPrompt, /28,400 > 예산 15,000/);
+  assert.match(fixPrompt, /발바닥 들림/);
+  assert.match(fixPrompt, /미적용 스케일/);
+  assert.match(fixPrompt, /rarm/);
+  assert.match(fixPrompt, /Walk/);
+  assert.match(fixPrompt, /Hit/);
+  assert.doesNotMatch(fixPrompt, FORBIDDEN_TOOL_RE);
+});
+
+test("v1.2 corrupt GLB binaries (bad magic, version 1, non-JSON Chunk 0, truncated) fail safely", () => {
+  const badMagic = makeV12Glb({ magic: 0xdeadbeef });
+  assert.equal(model3dInspector.parseModelFileData(badMagic, "bad_magic.glb").ok, false);
+
+  const badVer = makeV12Glb({ version: 1 });
+  assert.equal(model3dInspector.parseModelFileData(badVer, "bad_ver.glb").ok, false);
+
+  const badChunk0 = makeV12Glb({ chunk0Type: 0x004e4942 });
+  const c0Res = model3dInspector.parseModelFileData(badChunk0, "bad_chunk0.glb");
+  assert.equal(c0Res.ok, false);
+  assert.match(c0Res.error, /Chunk 0/);
+
+  const truncated = makeV12Glb().slice(0, 24);
+  assert.equal(model3dInspector.parseModelFileData(truncated, "trunc.glb").ok, false);
+});
+
+test("v1.2 project.json & checkpoint preserve verifier3d config/evidence and strip ArrayBuffer binaries", () => {
+  const proj = coreManifest.createDefaultProject();
+  assert.equal(proj.schemaVersion, "1.2");
+  proj.stations.assets.verifier3d.config.triBudget = 5000;
+  proj.stations.assets.verifier3d.config.enforceSockets = true;
+  proj.stations.assets.verifier3d.lastEvidence = {
+    mode: "3d-glb",
+    result: "PASS",
+    filename: "mob.glb",
+    rawBin: new Uint8Array([1, 2, 3, 4]).buffer
+  };
+  const exported = coreManifest.exportProjectJson(proj);
+  const reimp = coreManifest.importProjectJson(exported);
+  assert.equal(reimp.ok, true);
+  assert.equal(reimp.project.stations.assets.verifier3d.config.triBudget, 5000);
+  assert.equal(reimp.project.stations.assets.verifier3d.config.enforceSockets, true);
+  assert.equal(reimp.project.stations.assets.verifier3d.lastEvidence.rawBin, null);
+
+  // Backward compatibility: v1.0 & v1.1 imports succeed cleanly
+  const v11 = coreManifest.createDefaultProject();
+  v11.schemaVersion = "1.1";
+  delete v11.stations.assets.verifier3d;
+  const r11 = coreManifest.importProjectJson(JSON.stringify(v11));
+  assert.equal(r11.ok, true);
+  assert.equal(r11.project.schemaVersion, "1.2");
+  assert.equal(r11.project.stations.assets.verifier3d.config.triBudget, 15000);
 });

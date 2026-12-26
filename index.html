@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>게임 캐릭터 프롬프트 도구</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a35'/%3E%3Cpath d='M9 9h6v6H9zm8 0h6v6h-6zM9 17h14v6H9z' fill='%23e8f2ee'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=1.1.0" />
+  <link rel="stylesheet" href="styles.css?v=1.2.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -16,7 +16,7 @@
         <div>
           <div class="brand-title-row">
             <h1 class="app-title">게임 캐릭터 프롬프트 도구</h1>
-            <span class="workbench-badge">v1.1 워크벤치</span>
+            <span class="workbench-badge">v1.2 워크벤치</span>
           </div>
           <p id="session-note" class="session-note">이 탭 안에서만 보관돼요 · 새로고침하면 사라져요 · 외부 전송 없음</p>
         </div>
@@ -252,7 +252,7 @@
             <input
               type="file"
               id="file-input"
-              accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+              accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp,.glb,.gltf"
               class="sr-only"
             />
             <div class="drop-zone-inner">
@@ -446,7 +446,7 @@
               <input
                 type="file"
                 id="proc-file-input"
-                accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp,.glb,.gltf"
                 class="sr-only"
               />
               <div class="drop-zone-inner">
@@ -907,6 +907,63 @@
             <div id="qa-measured-strip" class="handoff-context-strip qa-measured-strip" aria-label="도구 실측 요약" hidden></div>
             <ul id="qa-check-list" class="qa-check-list" hidden></ul>
             <div id="qa-3d-details" class="qa-3d-details" hidden></div>
+
+            <div id="qa-3d-contract-panel" class="qa-3d-contract-panel" hidden>
+              <div class="qa-3d-contract-head">
+                <div class="qa-3d-contract-title-wrap">
+                  <strong>3D 역검증 게이트 · 5대 자동 검수</strong>
+                  <span id="qa-3d-contract-badge" class="qa-badge is-info">대기 중</span>
+                </div>
+                <span id="qa-3d-gate-pill" class="wb-ev-badge">증거 대기</span>
+              </div>
+
+              <div class="qa-3d-cfg-grid">
+                <div class="qa-3d-cfg-row">
+                  <span class="equip-usage-label">삼각형 예산</span>
+                  <div class="segmented-group">
+                    <button type="button" id="qa-3d-preset-hero" class="btn-seg is-active" aria-pressed="true">주역 15,000</button>
+                    <button type="button" id="qa-3d-preset-mob" class="btn-seg" aria-pressed="false">적군·소품 5,000</button>
+                  </div>
+                  <input type="number" id="qa-3d-tri-budget" class="qa-num-input qa-3d-tri-input" min="100" step="500" value="15000" aria-label="삼각형 예산" />
+                </div>
+                <div class="qa-3d-cfg-row">
+                  <span class="equip-usage-label">키 범위(m)</span>
+                  <input type="number" id="qa-3d-min-h" class="qa-num-input" min="0" step="0.1" value="1.4" aria-label="최소 키(m)" />
+                  <span class="proc-hint">~</span>
+                  <input type="number" id="qa-3d-max-h" class="qa-num-input" min="0.1" step="0.1" value="2.0" aria-label="최대 키(m)" />
+                  <label class="optional-check qa-3d-sock-toggle">
+                    <input type="checkbox" id="qa-3d-enforce-sockets" />
+                    <span>6슬롯 소켓 규약 강제 (교체형 자동 ON)</span>
+                  </label>
+                </div>
+                <div class="wb-form-grid qa-3d-list-inputs">
+                  <label class="wb-field"><span>필수 소켓 목록 (쉼표 구분)</span>
+                    <input type="text" id="qa-3d-req-sockets" class="wb-input" value="head, rarm, larm, core, legs, shell" aria-label="필수 소켓 목록" />
+                  </label>
+                  <label class="wb-field"><span>필수 애니메이션 클립 (쉼표 구분)</span>
+                    <input type="text" id="qa-3d-req-clips" class="wb-input" value="Idle, Walk, Run, Action, Hit" aria-label="필수 애니메이션 클립" />
+                  </label>
+                </div>
+              </div>
+
+              <ul id="qa-3d-contract-list" class="qa-check-list"></ul>
+
+              <div class="wb-action-row">
+                <button type="button" id="qa-3d-record-ev-btn" class="btn btn-secondary btn-sm">2단계 증거로 기록</button>
+                <button type="button" id="qa-3d-contract-fix-copy" class="btn btn-primary btn-sm">3D 원클릭 보정 지시문 복사</button>
+                <span id="qa-3d-contract-fix-fb" class="copy-feedback" role="status" aria-live="polite"></span>
+              </div>
+
+              <div id="qa-3d-contract-fix-box" class="qa-fix-box" hidden>
+                <textarea id="qa-3d-contract-fix-out" class="prompt-output qa-fix-output" readonly rows="7" aria-label="3D 원클릭 보정 지시문"></textarea>
+              </div>
+
+              <details class="wb-reg-details qa-3d-ev-details">
+                <summary>3D 실측 evidence JSON 보기</summary>
+                <pre id="qa-3d-evidence-json" class="qa-3d-ev-json"></pre>
+              </details>
+            </div>
+
             <p class="proc-hint qa-honesty-note">정적 픽셀·지오메트리 기준 <strong>1차 진단</strong>이에요. 실제 인게임 동작·프레임 멈춤(ms)은 게임 엔진에서 최종 확인해 주세요.</p>
           </div>
 
@@ -1277,25 +1334,25 @@
     </section>
   </div>
 
-  <script src="src/color-metrics.js?v=1.1.0"></script>
-  <script src="src/analysis-cache.js?v=1.1.0"></script>
-  <script src="src/image-inspector.js?v=1.1.0"></script>
-  <script src="src/state.js?v=1.1.0"></script>
-  <script src="src/parser.js?v=1.1.0"></script>
-  <script src="src/rules.js?v=1.1.0"></script>
-  <script src="src/assembler.js?v=1.1.0"></script>
-  <script src="src/storage.js?v=1.1.0"></script>
-  <script src="src/core-manifest.js?v=1.1.0"></script>
-  <script src="src/core-intent.js?v=1.1.0"></script>
-  <script src="src/core-persistence.js?v=1.1.0"></script>
-  <script src="src/station-verifiers.js?v=1.1.0"></script>
-  <script src="src/asset-processor.js?v=1.1.0"></script>
-  <script src="src/asset-quality.js?v=1.1.0"></script>
-  <script src="src/model3d-inspector.js?v=1.1.0"></script>
-  <script src="src/asset-handoff.js?v=1.1.0"></script>
-  <script src="src/app.js?v=1.1.0"></script>
-  <script src="src/processor-ui.js?v=1.1.0"></script>
-  <script src="src/diagnostics-ui.js?v=1.1.0"></script>
-  <script src="src/workbench-ui.js?v=1.1.0"></script>
+  <script src="src/color-metrics.js?v=1.2.0"></script>
+  <script src="src/analysis-cache.js?v=1.2.0"></script>
+  <script src="src/image-inspector.js?v=1.2.0"></script>
+  <script src="src/state.js?v=1.2.0"></script>
+  <script src="src/parser.js?v=1.2.0"></script>
+  <script src="src/rules.js?v=1.2.0"></script>
+  <script src="src/assembler.js?v=1.2.0"></script>
+  <script src="src/storage.js?v=1.2.0"></script>
+  <script src="src/core-manifest.js?v=1.2.0"></script>
+  <script src="src/core-intent.js?v=1.2.0"></script>
+  <script src="src/core-persistence.js?v=1.2.0"></script>
+  <script src="src/station-verifiers.js?v=1.2.0"></script>
+  <script src="src/asset-processor.js?v=1.2.0"></script>
+  <script src="src/asset-quality.js?v=1.2.0"></script>
+  <script src="src/model3d-inspector.js?v=1.2.0"></script>
+  <script src="src/asset-handoff.js?v=1.2.0"></script>
+  <script src="src/app.js?v=1.2.0"></script>
+  <script src="src/processor-ui.js?v=1.2.0"></script>
+  <script src="src/diagnostics-ui.js?v=1.2.0"></script>
+  <script src="src/workbench-ui.js?v=1.2.0"></script>
 </body>
 </html>

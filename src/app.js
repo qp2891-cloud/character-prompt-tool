@@ -581,6 +581,11 @@
   function handleFiles(fileList) {
     if (!fileList || fileList.length === 0) return;
     var file = fileList[0];
+    if (/\.(glb|gltf)$/i.test(String(file.name || "")) && CPT.tabs && CPT.diagnostics && typeof CPT.diagnostics.loadFile === "function") {
+      CPT.tabs.switchTab("diagnostics");
+      CPT.diagnostics.loadFile(file);
+      return;
+    }
     var seq = store.nextUploadSeq();
     var sessionId = store.getSessionId();
     setNotice(el.uploadStatus, "그림을 확인하는 중이에요...", "");

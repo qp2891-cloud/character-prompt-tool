@@ -3096,3 +3096,93 @@ kbd {
     grid-template-columns: 1fr;
   }
 }
+
+/* v1.2 Pure JS 3D GLB/glTF Contract Verifier Panel */
+.qa-3d-contract-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--border-strong);
+  min-width: 0;
+}
+
+.qa-3d-contract-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.qa-3d-contract-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+}
+
+.qa-3d-cfg-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.qa-3d-cfg-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: 0.8rem;
+}
+
+.qa-3d-tri-input {
+  width: 82px;
+}
+
+.qa-3d-sock-toggle {
+  font-size: 0.78rem;
+}
+
+.qa-3d-list-inputs {
+  gap: 8px;
+}
+
+.qa-3d-ev-details {
+  margin-top: 2px;
+  padding-top: 8px;
+}
+
+.qa-3d-ev-json {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  max-height: 220px;
+  overflow: auto;
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: pre;
+}
+
+@media (max-width: 899px) {
+  .qa-3d-contract-panel {
+    padding: 10px;
+  }
+
+  .qa-3d-list-inputs {
+    grid-template-columns: 1fr;
+  }
+}

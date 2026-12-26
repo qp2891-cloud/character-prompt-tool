@@ -12,7 +12,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : this, function () {
   "use strict";
 
-  var SCHEMA_VERSION = "1.1";
+  var SCHEMA_VERSION = "1.2";
   var STATION_IDS = ["design", "assets", "logic", "world", "qa", "release"];
   var STATION_STATUSES = ["DRAFT", "VERIFIED", "LOCKED"];
 
@@ -95,6 +95,10 @@
   }
 
   function stripLargeBinaryFields(obj) {
+    if (obj === null || obj === undefined) return obj;
+    if (typeof ArrayBuffer !== "undefined" && (obj instanceof ArrayBuffer || (typeof ArrayBuffer.isView === "function" && ArrayBuffer.isView(obj)))) {
+      return null;
+    }
     if (Array.isArray(obj)) {
       return obj.map(stripLargeBinaryFields);
     }
@@ -161,7 +165,19 @@
             { id: "player_hero", label: "주인공 기본 몸체", category: "character_playable", animKeys: ["idle", "walk", "run", "attack"] },
             { id: "slime_enemy", label: "슬라임 적군", category: "character_npc", animKeys: ["idle", "walk", "hit"] }
           ],
-          studioSnapshot: null
+          studioSnapshot: null,
+          verifier3d: {
+            config: {
+              triBudget: 15000,
+              groundTolM: 0.02,
+              minHeightM: 1.4,
+              maxHeightM: 2.0,
+              enforceSockets: false,
+              requiredSockets: ["head", "rarm", "larm", "core", "legs", "shell"],
+              requiredClips: ["Idle", "Walk", "Run", "Action", "Hit"]
+            },
+            lastEvidence: null
+          }
         },
         logic: {
           fsmStates: ["idle", "walk", "attack", "hit", "dead"],
@@ -323,7 +339,32 @@
         assets: {
           assetCategory: normalizeAssetCategory(a.assetCategory),
           registry: Array.isArray(a.registry) ? normalizeRegistry(a.registry) : def.stations.assets.registry.slice(),
-          studioSnapshot: studioSnap
+          studioSnapshot: studioSnap,
+          verifier3d: (function () {
+            var v3 = isPlainObject(a.verifier3d) ? a.verifier3d : {};
+            var cfg = isPlainObject(v3.config) ? v3.config : {};
+            var defCfg = def.stations.assets.verifier3d.config;
+            var triBudget = Number(cfg.triBudget);
+            var groundTolM = Number(cfg.groundTolM);
+            var minHeightM = Number(cfg.minHeightM);
+            var maxHeightM = Number(cfg.maxHeightM);
+            return {
+              config: {
+                triBudget: Number.isFinite(triBudget) && triBudget > 0 ? Math.round(triBudget) : defCfg.triBudget,
+                groundTolM: Number.isFinite(groundTolM) && groundTolM >= 0 ? groundTolM : defCfg.groundTolM,
+                minHeightM: Number.isFinite(minHeightM) && minHeightM >= 0 ? minHeightM : defCfg.minHeightM,
+                maxHeightM: Number.isFinite(maxHeightM) && maxHeightM > 0 ? maxHeightM : defCfg.maxHeightM,
+                enforceSockets: Boolean(cfg.enforceSockets),
+                requiredSockets: Array.isArray(cfg.requiredSockets) || typeof cfg.requiredSockets === "string"
+                  ? parseListText(cfg.requiredSockets)
+                  : defCfg.requiredSockets.slice(),
+                requiredClips: Array.isArray(cfg.requiredClips) || typeof cfg.requiredClips === "string"
+                  ? parseListText(cfg.requiredClips)
+                  : defCfg.requiredClips.slice()
+              },
+              lastEvidence: isPlainObject(v3.lastEvidence) ? stripLargeBinaryFields(v3.lastEvidence) : null
+            };
+          })()
         },
         logic: {
           fsmStates: Array.isArray(l.fsmStates) || typeof l.fsmStates === "string" ? parseListText(l.fsmStates) : def.stations.logic.fsmStates.slice(),

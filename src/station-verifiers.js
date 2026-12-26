@@ -569,6 +569,15 @@
       timestamp: (item && item.timestamp) || new Date().toISOString(),
       overrideReason: (item && item.overrideReason) ? String(item.overrideReason).trim() : ""
     };
+    if (item && typeof item.mode === "string" && item.mode.trim()) {
+      entry.mode = item.mode.trim();
+    }
+    if (item && item.filename) {
+      entry.filename = String(item.filename);
+    }
+    if (item && item.measured && typeof item.measured === "object") {
+      entry.measured = item.measured;
+    }
     arr.push(entry);
     if (arr.length > 30) arr = arr.slice(-30);
     project.evidence[stationId] = arr;

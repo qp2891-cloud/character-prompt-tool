@@ -750,6 +750,10 @@
     if (!restored) return false;
     project = M.normalizeProject(restored);
     applyStudioSnapshotFromProject();
+    if (CPT.diagnostics && typeof CPT.diagnostics.apply3dVerifierConfig === "function" &&
+        project.stations && project.stations.assets && project.stations.assets.verifier3d) {
+      CPT.diagnostics.apply3dVerifierConfig(project.stations.assets.verifier3d.config);
+    }
     persistence.saveNow(project, false);
     renderAll();
     return true;
@@ -764,6 +768,10 @@
     persistence.createAutoBackupBeforeOverwrite(project, "파일 불러오기");
     project = parsed.project;
     applyStudioSnapshotFromProject();
+    if (CPT.diagnostics && typeof CPT.diagnostics.apply3dVerifierConfig === "function" &&
+        project.stations && project.stations.assets && project.stations.assets.verifier3d) {
+      CPT.diagnostics.apply3dVerifierConfig(project.stations.assets.verifier3d.config);
+    }
     persistence.saveNow(project, false);
     renderAll();
     showToast("project.json을 불러왔어요. 직전 상태는 자동 백업 체크포인트에 보관됐어요.", "ok");
@@ -1135,6 +1143,39 @@
       renderShardingBar();
       showToast("증거가 기록되었어요 (" + M.getStationMeta(stationId).shortLabel + "): " + entry.summary, "ok");
       return entry;
+    },
+    sync3dVerifierState: function (config, evidence) {
+      project.stations.assets.verifier3d = project.stations.assets.verifier3d || { config: {}, lastEvidence: null };
+      if (config && typeof config === "object") {
+        project.stations.assets.verifier3d.config = M.normalizeProject({
+          stations: { assets: { verifier3d: { config: config } } }
+        }).stations.assets.verifier3d.config;
+      }
+      if (evidence && typeof evidence === "object") {
+        var cleanEv = M.stripLargeBinaryFields(evidence);
+        project.stations.assets.verifier3d.lastEvidence = cleanEv;
+        if (cleanEv.result === "PASS") {
+          project.evidence = project.evidence || {};
+          var list = Array.isArray(project.evidence.assets) ? project.evidence.assets : [];
+          // Update existing 3d-glb evidence for the same filename instead of piling duplicates
+          var replaced = false;
+          for (var i = 0; i < list.length; i++) {
+            if (list[i] && list[i].mode === "3d-glb" && list[i].filename === cleanEv.filename) {
+              list[i] = Object.assign({ id: list[i].id || ("ev_3d_" + Date.now()) }, cleanEv);
+              replaced = true;
+              break;
+            }
+          }
+          if (!replaced) {
+            V.recordEvidence(project, "assets", cleanEv);
+          } else {
+            project.evidence.assets = list;
+          }
+        }
+      }
+      markDirty();
+      renderShardingBar();
+      renderStationNav();
     },
     ensureAssetsStation: function () { if (project.activeStation !== "assets") setStation("assets"); },
     notifyStudioDirty: function () { markDirty(); },

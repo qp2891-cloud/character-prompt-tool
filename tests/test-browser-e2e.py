@@ -1675,6 +1675,121 @@ def main():
             cont_fix = page.input_value("#qa-continuity-fix")
             record("E2E-40 v1.1 Continuity analyzer flags 2x4 lifted footY & duplicate loop with pinpoint prompt", cont_vis and ("이상" in cont_badge) and ("Row 2 Col 3" in cont_fix) and ("Row 1 Col 4" in cont_fix), f"vis={cont_vis}, badge={cont_badge}")
 
+            # --- 10e3. v1.2 Pure JS 3D (.glb/.gltf) 5-pillar contract verifier ---
+            def make_v12_glb(tri_count=4200, min_y=0.0, height=1.72, root_scale=None, node_names=None, clips=None, magic=0x46546C67, chunk0_type=0x4E4F534A):
+                if node_names is None:
+                    node_names = ["Socket_Head", "rarm", "larm", "core", "legs", "shell"]
+                if clips is None:
+                    clips = [("Idle", 1.5), ("Walk", 1.0), ("Run", 0.7), ("Action", 0.8), ("Hit", 0.4)]
+                hw, hd = 0.3, 0.2
+                verts = struct.pack(
+                    "<24f",
+                    -hw, min_y, -hd, hw, min_y, -hd, hw, min_y, hd, -hw, min_y, hd,
+                    -hw, min_y + height, -hd, hw, min_y + height, -hd, hw, min_y + height, hd, -hw, min_y + height, hd,
+                )
+                tris = struct.pack("<36I", 0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 2, 6, 7, 2, 7, 3, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2)
+                bin_bytes = verts + tris
+                accessors = [
+                    {"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3", "min": [-hw, min_y, -hd], "max": [hw, min_y + height, hd]},
+                    {"bufferView": 1, "componentType": 5125, "count": tri_count * 3, "type": "SCALAR"},
+                ]
+                root_node = {"name": "HeroRoot", "mesh": 0, "children": list(range(1, 1 + len(node_names)))}
+                if root_scale is not None:
+                    root_node["scale"] = root_scale
+                nodes = [root_node] + [{"name": nm} for nm in node_names]
+                anims = []
+                for nm, dur in clips:
+                    aidx = len(accessors)
+                    accessors.append({"componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [dur]})
+                    anims.append({"name": nm, "samplers": [{"input": aidx, "output": 0}], "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]})
+                gltf = {
+                    "asset": {"version": "2.0"},
+                    "buffers": [{"byteLength": len(bin_bytes)}],
+                    "bufferViews": [
+                        {"buffer": 0, "byteOffset": 0, "byteLength": len(verts)},
+                        {"buffer": 0, "byteOffset": len(verts), "byteLength": len(tris)},
+                    ],
+                    "accessors": accessors,
+                    "materials": [{"name": "Mat0"}],
+                    "textures": [{"source": 0}],
+                    "images": [{"name": "Tex0", "mimeType": "image/png"}],
+                    "meshes": [{"name": "HeroMesh", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+                    "nodes": nodes,
+                    "scenes": [{"nodes": [0]}],
+                    "scene": 0,
+                    "animations": anims,
+                }
+                jb = json.dumps(gltf).encode("utf-8")
+                jb += b" " * ((4 - (len(jb) % 4)) % 4)
+                total = 12 + 8 + len(jb) + 8 + len(bin_bytes)
+                return struct.pack("<III", magic, 2, total) + struct.pack("<II", len(jb), chunk0_type) + jb + struct.pack("<II", len(bin_bytes), 0x004E4942) + bin_bytes
+
+            glb_valid_path = tmp / "v12_valid.glb"
+            glb_bad_path = tmp / "v12_bad.glb"
+            glb_corrupt_path = tmp / "v12_corrupt.glb"
+            glb_valid_path.write_bytes(make_v12_glb())
+            glb_bad_path.write_bytes(make_v12_glb(
+                tri_count=28400, min_y=0.35, height=2.2, root_scale=[2, 2, 2],
+                node_names=["Socket_Head", "larm", "core", "legs", "shell"],
+                clips=[("Idle", 1.2), ("Run", 0.6), ("Action", 0.8), ("Hit", 0)],
+            ))
+            glb_corrupt_path.write_bytes(make_v12_glb(chunk0_type=0x004E4942))
+
+            # E2E-41: Upload valid .glb on Prompt tab (#file-input) -> auto-switch to Diagnostics 3D & unlock Stage 2 Evidence Gate
+            page.click("#tab-prompt")
+            page.set_input_files("#file-input", str(glb_valid_path))
+            page.wait_for_timeout(260)
+            page.click("#qa-tab-auto")
+            page.wait_for_timeout(120)
+            diag_active = page.evaluate("() => window.CPT.diagnostics.isActiveTab()")
+            c3d_panel_vis = page.is_visible("#qa-3d-contract-panel")
+            c3d_badge = page.inner_text("#qa-3d-contract-badge")
+            c3d_ev = page.evaluate("() => window.CPT.diagnostics.getModel3dEvidence()")
+            page.select_option("#wb-a-status", "VERIFIED")
+            st2_status = page.input_value("#wb-a-status")
+            record(
+                "E2E-41 v1.2 Valid .glb auto-switches to 3D verifier, passes 5 checks, and unlocks Stage 2 VERIFIED gate",
+                diag_active and c3d_panel_vis and ("PASS" in c3d_badge) and c3d_ev["mode"] == "3d-glb" and st2_status == "VERIFIED",
+                f"diag={diag_active}, badge={c3d_badge}, st2={st2_status}",
+            )
+
+            # E2E-42: Defective .glb detects all 4 defects & emits clean 3D fix prompt
+            page.check("#qa-3d-enforce-sockets")
+            page.set_input_files("#diag-file-input", str(glb_bad_path))
+            page.wait_for_timeout(220)
+            bad_badge = page.inner_text("#qa-3d-contract-badge")
+            bad_list_txt = page.inner_text("#qa-3d-contract-list")
+            bad_fix_vis = page.is_visible("#qa-3d-contract-fix-box")
+            bad_fix_txt = page.input_value("#qa-3d-contract-fix-out")
+            bad_forb = [kw for kw in forbidden_kws if kw in bad_fix_txt.lower()]
+            record(
+                "E2E-42 v1.2 Defective .glb catches tri/minY/scale/socket/clip defects & builds clean 3D fix prompt",
+                ("FAIL" in bad_badge)
+                and bad_fix_vis
+                and ("28,400" in bad_list_txt)
+                and ("발바닥 들림" in bad_fix_txt)
+                and ("rarm" in bad_fix_txt)
+                and ("Walk" in bad_fix_txt)
+                and ("Hit" in bad_fix_txt)
+                and len(bad_forb) == 0,
+                f"badge={bad_badge}, forb={bad_forb}",
+            )
+
+            # E2E-44: Mobile 375x812 horizontal overflow == 0px on 3D contract verifier panel
+            page.set_viewport_size({"width": 375, "height": 812})
+            page.wait_for_timeout(150)
+            v12_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+            page.set_viewport_size({"width": 1280, "height": 900})
+            record("E2E-44 v1.2 3D contract verifier mobile viewport (375px) has zero horizontal overflow", v12_overflow <= 1, f"overflow={v12_overflow}px")
+
+            # E2E-43: Corrupt GLB (Chunk 0 != JSON) shows safe error without crashing
+            page.set_input_files("#diag-file-input", str(glb_corrupt_path))
+            page.wait_for_timeout(180)
+            err_txt = page.inner_text("#diag-status")
+            record("E2E-43 v1.2 Corrupt .glb (non-JSON Chunk 0) displays safe error without crashing", "Chunk 0" in err_txt, err_txt)
+
+            # Reset Stage 2 status back to DRAFT & return to prompt tab cleanly
+            page.select_option("#wb-a-status", "DRAFT")
             page.click("#tab-prompt")
 
             # --- 10f. Extracted ZIP smoke test in Korean + space path ---

@@ -66,6 +66,26 @@
     checkList: document.getElementById("qa-check-list"),
     details3d: document.getElementById("qa-3d-details"),
 
+    // v1.2 3D GLB/glTF 5-pillar contract verifier
+    contract3dPanel: document.getElementById("qa-3d-contract-panel"),
+    contract3dBadge: document.getElementById("qa-3d-contract-badge"),
+    gate3dPill: document.getElementById("qa-3d-gate-pill"),
+    preset3dHero: document.getElementById("qa-3d-preset-hero"),
+    preset3dMob: document.getElementById("qa-3d-preset-mob"),
+    triBudget3d: document.getElementById("qa-3d-tri-budget"),
+    minH3d: document.getElementById("qa-3d-min-h"),
+    maxH3d: document.getElementById("qa-3d-max-h"),
+    enforceSockets3d: document.getElementById("qa-3d-enforce-sockets"),
+    reqSockets3d: document.getElementById("qa-3d-req-sockets"),
+    reqClips3d: document.getElementById("qa-3d-req-clips"),
+    contract3dList: document.getElementById("qa-3d-contract-list"),
+    record3dEvBtn: document.getElementById("qa-3d-record-ev-btn"),
+    copy3dFixBtn: document.getElementById("qa-3d-contract-fix-copy"),
+    copy3dFixFb: document.getElementById("qa-3d-contract-fix-fb"),
+    fix3dBox: document.getElementById("qa-3d-contract-fix-box"),
+    fix3dOut: document.getElementById("qa-3d-contract-fix-out"),
+    ev3dJson: document.getElementById("qa-3d-evidence-json"),
+
     compareLead: document.getElementById("qa-compare-lead"),
     aiReqCopyBtn: document.getElementById("qa-ai-req-copy-btn"),
     aiSampleBtn: document.getElementById("qa-ai-sample-btn"),
@@ -158,6 +178,17 @@
     // 3D model state
     model3dParsed: null,
     model3dReport: null,
+    model3dContractReport: null,
+    model3dEvidence: null,
+    verifier3dConfig: {
+      triBudget: 15000,
+      groundTolM: 0.02,
+      minHeightM: 1.4,
+      maxHeightM: 2.0,
+      enforceSockets: false,
+      requiredSockets: ["head", "rarm", "larm", "core", "legs", "shell"],
+      requiredClips: ["Idle", "Walk", "Run", "Action", "Hit"]
+    },
     yawRad: 0.65,
     pitchRad: 0.28,
     viewPreset: "iso",
@@ -957,6 +988,7 @@
       if (el.measuredStrip) el.measuredStrip.hidden = true;
       if (el.checkList) el.checkList.hidden = true;
       if (el.details3d) el.details3d.hidden = true;
+      if (el.contract3dPanel) el.contract3dPanel.hidden = true;
       if (el.sheetBadge) el.sheetBadge.hidden = true;
       if (el.gridMismatchBanner) el.gridMismatchBanner.hidden = true;
       if (el.compareBadge) el.compareBadge.hidden = true;
@@ -986,6 +1018,7 @@
       if (el.overallBadge) { el.overallBadge.className = "qa-badge is-" + qRep.overall.status; el.overallBadge.textContent = qRep.overall.label; }
       if (el.qaEmpty) el.qaEmpty.hidden = true;
       if (el.details3d) el.details3d.hidden = true;
+      if (el.contract3dPanel) el.contract3dPanel.hidden = true;
       if (el.measuredStrip) {
         el.measuredStrip.hidden = false;
         var m = qRep.measured;
@@ -1095,6 +1128,7 @@
       if (el.quickMeta3d) renderPills(el.quickMeta3d, ["메시 " + mp.meshCount + "개", "본 " + mp.jointCount + "개", "모션 " + mp.animationCount + "개", "재질 " + mp.materialCount + "개"]);
       if (el.checkList) { el.checkList.hidden = false; renderCheckList(el.checkList, rep3d.checks); }
       render3dDetails(mp);
+      render3dContractSection(mp);
 
       var parsed3d = M3D.parseAi3dMetricsText(state.aiRawText);
       state.aiParsed = parsed3d;
@@ -1310,6 +1344,88 @@
       el.continuityFix.value = AQ.buildContinuityFixPrompt(cont, state.filename || "sprite_sheet.png", {
         characterRole: getCurrentCharacterRole()
       });
+    }
+  }
+
+  function getActive3dConfig() {
+    var role = getCurrentCharacterRole();
+    var c = state.verifier3dConfig;
+    return {
+      triBudget: Number(c.triBudget) || 15000,
+      groundTolM: Number.isFinite(Number(c.groundTolM)) ? Number(c.groundTolM) : 0.02,
+      minHeightM: Number.isFinite(Number(c.minHeightM)) ? Number(c.minHeightM) : 1.4,
+      maxHeightM: Number.isFinite(Number(c.maxHeightM)) ? Number(c.maxHeightM) : 2.0,
+      characterRole: role,
+      enforceSockets: Boolean(c.enforceSockets) || role === "customizable",
+      requiredSockets: Array.isArray(c.requiredSockets) ? c.requiredSockets.slice() : ["head", "rarm", "larm", "core", "legs", "shell"],
+      requiredClips: Array.isArray(c.requiredClips) ? c.requiredClips.slice() : ["Idle", "Walk", "Run", "Action", "Hit"]
+    };
+  }
+
+  function sync3dConfigInputs() {
+    var c = state.verifier3dConfig;
+    var role = getCurrentCharacterRole();
+    if (el.triBudget3d && document.activeElement !== el.triBudget3d) el.triBudget3d.value = String(c.triBudget);
+    setToggleBtn(el.preset3dHero, Number(c.triBudget) === 15000);
+    setToggleBtn(el.preset3dMob, Number(c.triBudget) === 5000);
+    if (el.minH3d && document.activeElement !== el.minH3d) el.minH3d.value = String(c.minHeightM);
+    if (el.maxH3d && document.activeElement !== el.maxH3d) el.maxH3d.value = String(c.maxHeightM);
+    if (el.enforceSockets3d) el.enforceSockets3d.checked = Boolean(c.enforceSockets) || role === "customizable";
+    if (el.reqSockets3d && document.activeElement !== el.reqSockets3d) el.reqSockets3d.value = (c.requiredSockets || []).join(", ");
+    if (el.reqClips3d && document.activeElement !== el.reqClips3d) el.reqClips3d.value = (c.requiredClips || []).join(", ");
+  }
+
+  function render3dContractSection(parsedModel) {
+    if (!el.contract3dPanel || typeof M3D.verifyModel3dContract !== "function") return;
+    el.contract3dPanel.hidden = false;
+    sync3dConfigInputs();
+    var cfg = getActive3dConfig();
+    var cRep = M3D.verifyModel3dContract(parsedModel, cfg);
+    var evObj = M3D.build3dEvidenceObject(cRep);
+    state.model3dContractReport = cRep;
+    state.model3dEvidence = evObj;
+
+    var stClass = cRep.status === "PASS" ? "is-pass" : (cRep.status === "WARN" ? "is-warn" : "is-fail");
+    if (el.contract3dBadge) {
+      el.contract3dBadge.className = "qa-badge " + stClass;
+      el.contract3dBadge.textContent = cRep.status + " (오류 " + cRep.errorCount + " · 경고 " + cRep.warnCount + ")";
+    }
+    if (el.gate3dPill) {
+      if (cRep.status === "PASS") {
+        el.gate3dPill.textContent = "증거 게이트 PASS 자동 연결됨";
+        el.gate3dPill.className = "wb-shard-badge";
+      } else {
+        el.gate3dPill.textContent = "보정 후 재검수 필요";
+        el.gate3dPill.className = "wb-ev-badge";
+      }
+    }
+    if (el.contract3dList) renderCheckList(el.contract3dList, cRep.checks);
+    if (el.fix3dOut && typeof M3D.build3dContractFixPrompt === "function") {
+      var proj = (CPT.workbench && typeof CPT.workbench.getProject === "function") ? CPT.workbench.getProject() : null;
+      el.fix3dOut.value = M3D.build3dContractFixPrompt(cRep, proj);
+    }
+    if (el.fix3dBox) el.fix3dBox.hidden = cRep.status === "PASS";
+    if (el.ev3dJson) el.ev3dJson.textContent = JSON.stringify(evObj, null, 2);
+
+    if (CPT.workbench && typeof CPT.workbench.sync3dVerifierState === "function") {
+      CPT.workbench.sync3dVerifierState(cfg, evObj);
+    }
+  }
+
+  function apply3dVerifierConfig(rawCfg) {
+    if (!rawCfg || typeof rawCfg !== "object") return;
+    var tri = Number(rawCfg.triBudget);
+    var minH = Number(rawCfg.minHeightM);
+    var maxH = Number(rawCfg.maxHeightM);
+    if (Number.isFinite(tri) && tri > 0) state.verifier3dConfig.triBudget = Math.round(tri);
+    if (Number.isFinite(minH) && minH >= 0) state.verifier3dConfig.minHeightM = minH;
+    if (Number.isFinite(maxH) && maxH > 0) state.verifier3dConfig.maxHeightM = maxH;
+    if (typeof rawCfg.enforceSockets === "boolean") state.verifier3dConfig.enforceSockets = rawCfg.enforceSockets;
+    if (Array.isArray(rawCfg.requiredSockets)) state.verifier3dConfig.requiredSockets = rawCfg.requiredSockets.slice();
+    if (Array.isArray(rawCfg.requiredClips)) state.verifier3dConfig.requiredClips = rawCfg.requiredClips.slice();
+    sync3dConfigInputs();
+    if (state.assetKind === "model3d" && state.model3dParsed) {
+      render3dContractSection(state.model3dParsed);
     }
   }
 
@@ -1774,6 +1890,65 @@
       });
     }
 
+    // v1.2 3D contract verifier controls
+    function rerun3dContract() {
+      sync3dConfigInputs();
+      if (state.assetKind === "model3d" && state.model3dParsed) {
+        render3dContractSection(state.model3dParsed);
+      }
+    }
+    if (el.preset3dHero) el.preset3dHero.addEventListener("click", function () { state.verifier3dConfig.triBudget = 15000; rerun3dContract(); });
+    if (el.preset3dMob) el.preset3dMob.addEventListener("click", function () { state.verifier3dConfig.triBudget = 5000; rerun3dContract(); });
+    if (el.triBudget3d) {
+      el.triBudget3d.addEventListener("input", function () {
+        var v = parseInt(el.triBudget3d.value, 10);
+        if (Number.isFinite(v) && v >= 100) { state.verifier3dConfig.triBudget = v; rerun3dContract(); }
+      });
+    }
+    if (el.minH3d) {
+      el.minH3d.addEventListener("input", function () {
+        var v = Number(el.minH3d.value);
+        if (Number.isFinite(v) && v >= 0) { state.verifier3dConfig.minHeightM = v; rerun3dContract(); }
+      });
+    }
+    if (el.maxH3d) {
+      el.maxH3d.addEventListener("input", function () {
+        var v = Number(el.maxH3d.value);
+        if (Number.isFinite(v) && v > 0) { state.verifier3dConfig.maxHeightM = v; rerun3dContract(); }
+      });
+    }
+    if (el.enforceSockets3d) {
+      el.enforceSockets3d.addEventListener("change", function () {
+        state.verifier3dConfig.enforceSockets = Boolean(el.enforceSockets3d.checked);
+        rerun3dContract();
+      });
+    }
+    if (el.reqSockets3d) {
+      el.reqSockets3d.addEventListener("input", function () {
+        state.verifier3dConfig.requiredSockets = el.reqSockets3d.value.split(/[\r\n,;]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+        rerun3dContract();
+      });
+    }
+    if (el.reqClips3d) {
+      el.reqClips3d.addEventListener("input", function () {
+        state.verifier3dConfig.requiredClips = el.reqClips3d.value.split(/[\r\n,;]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+        rerun3dContract();
+      });
+    }
+    if (el.record3dEvBtn) {
+      el.record3dEvBtn.addEventListener("click", function () {
+        if (!state.model3dEvidence || !CPT.workbench || typeof CPT.workbench.recordStationEvidence !== "function") return;
+        CPT.workbench.recordStationEvidence("assets", state.model3dEvidence);
+        setFeedbackEl(el.copy3dFixFb, "2단계 검수 증거로 기록했어요.", "ok");
+      });
+    }
+    if (el.copy3dFixBtn) {
+      el.copy3dFixBtn.addEventListener("click", function () {
+        if (!el.fix3dOut || !el.fix3dOut.value) return;
+        copyTextWithFallback(el.fix3dOut.value, el.copy3dFixFb, "3D 보정 지시문을 복사했어요.", el.fix3dOut);
+      });
+    }
+
     bind3dTurntable();
   }
 
@@ -1969,6 +2144,9 @@
     getAssetKind: function () { return state.assetKind; },
     getQualityReport: function () { return state.qualityReport; },
     getModel3dReport: function () { return state.model3dReport; },
+    getModel3dContractReport: function () { return state.model3dContractReport; },
+    getModel3dEvidence: function () { return state.model3dEvidence; },
+    apply3dVerifierConfig: apply3dVerifierConfig,
     getAiComparison: function () { return state.aiComparison; },
     getSheetReport: function () { return state.sheetReport; },
     getSheetContinuity: function () { return state.sheetContinuity; },

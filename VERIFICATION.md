@@ -1,5 +1,21 @@
 # 검증 기록 — 게임 캐릭터 프롬프트 도구
 
+## v1.2 순수 JS 3D(`.glb`/`.gltf`) 역검증기 듀얼 모드 검증 (2026-12-26)
+
+- 작업 브랜치: `feat/v1.2-glb-3d-verifier` (기준: `feat/v1.1-sharding-gates-continuity` `98c124d`, **`main` 병합·푸시 전 로컬 커밋 상태**)
+- 주요 구현:
+  - `src/model3d-inspector.js`: GLB **Chunk 0 타입(`0x4E4F534A` JSON)** 검증 추가, `nodeNames`·`imageCount`·`rootTransforms`(미적용 scale/rotation, matrix 분해 포함)·`animationClips`(클립별 `max[0]-min[0]` 길이 계산), `DEFAULT_3D_VERIFIER_CONFIG`, `verifyModel3dContract()`(5대 역검증), `build3dEvidenceObject()`(`mode: "3d-glb"`), `build3dContractFixPrompt()`(코딩 에이전트·Godot 4 등 임포트 스크립트 기준, 금지 외부 툴명 0건).
+  - `src/core-manifest.js` / `src/station-verifiers.js` / `src/workbench-ui.js`: `SCHEMA_VERSION = "1.2"`(`1.0`/`1.1` 하위 호환), `stations.assets.verifier3d` 저장·복원, `stripLargeBinaryFields()`에 `ArrayBuffer`/`TypedArray` 차단 추가, `recordEvidence()`에서 `mode`·`filename`·`measured` 보존, `sync3dVerifierState()`로 `PASS` 시 2단계 증거 게이트 자동 연결.
+  - `src/app.js` / `src/processor-ui.js` / `src/diagnostics-ui.js` / `index.html` / `styles.css`: `.glb`/`.gltf` 투입 시 어느 탭에서든 3D 검수 모드 자동 전환, `#qa-3d-contract-panel`(삼각형 예산 프리셋 `15,000`/`5,000`, 키 범위 `1.4~2.0m`, 소켓 강제 토글, 필수 소켓/클립 입력, 5항목 카드, 증거 기록, 원클릭 보정문, `evidence` JSON 미리보기), 캐시 버스팅 `?v=1.2.0`.
+- 검증 결과:
+  - 단위 테스트 (`node tests/run-unit-tests.mjs`): **76 PASS / 0 FAIL / 0 SKIP** *(기존 72건 회귀 + v1.2 정상 `.glb` 5대 PASS/증거 게이트, 결함 `.glb` 전 항목 검출/보정문, 손상 바이너리 4종 안전 오류, `project.json` 저장·`ArrayBuffer` 스트리핑 4건)*
+  - 브라우저 E2E (`python tests/test-browser-e2e.py`): **68 PASS / 0 FAIL / 0 SKIP** *(`E2E-41`~`E2E-44` 추가: 프롬프트 탭 `.glb` 자동 전환→5대 PASS→2단계 `VERIFIED` 잠금 해제, 결함 `.glb` 검출+보정문+금지 툴명 0건, 손상 Chunk 0 안전 오류, 모바일 `375×812` 가로 넘침 `0px`, 외부 HTTP 요청 0건, 콘솔/페이지 오류 0건)*
+  - 시각 검수: `v12_valid_glb_pass_1280.png`, `v12_defect_glb_fail_1280.png`, `v12_defect_glb_fix_1280.png`, `v12_mobile_375.png` 직접 열람 점검 완료(배지·카드·원클릭 보정문·모바일 `0px` 넘침 정상).
+  - 개인정보·로컬 경로 및 금지 외부 툴명 감사: **0건**.
+- 미검증 항목 (`NOT_VERIFIED`):
+  - 실제 게임 엔진(Godot 4 등) 임포트 스크립트에서 보정 지시문 실행 결과 및 대용량(>50MB) 실사 `.glb` 메모리 성능
+  - Edge·Firefox·Safari, 실제 터치 모바일 기기, 원격 GitHub Pages 배포(`main` 병합·푸시 전)
+
 ## v1.1 문서 샤딩 · 증거 기반 게이트 · 행별 프레임 연속성 검사 검증 (2026-12-26)
 
 - 작업 브랜치: `feat/v1.1-sharding-gates-continuity` (기준: `feat/v1.0-game-dev-workbench` `f5f112e`, **`main` 병합·푸시 전 로컬 커밋 상태**)
