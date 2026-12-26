@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <title>2D 캐릭터 프롬프트 도구</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a35'/%3E%3Cpath d='M9 9h6v6H9zm8 0h6v6h-6zM9 17h14v6H9z' fill='%23e8f2ee'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div>
+          <h1 class="app-title">2D 캐릭터 프롬프트 도구</h1>
+          <p class="session-note">이 탭 안에서만 보관돼요 · 새로고침하면 사라져요 · 외부 전송 없음</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" id="undo-btn" class="btn btn-ghost" disabled>되돌리기</button>
+        <button type="button" id="reset-btn" class="btn btn-ghost btn-danger-hover">새 캐릭터</button>
+      </div>
+    </header>
+
+    <main class="workspace-grid">
+      <section class="panel input-panel" aria-labelledby="input-heading">
+        <div class="panel-heading-row">
+          <h2 id="input-heading" class="panel-title">캐릭터 디자인 입력</h2>
+          <span class="subtle-pill">필수 설정 없음</span>
+        </div>
+        <p class="lead-prompt">캐릭터 그림을 넣거나, 원하는 모습을 한 줄로 적어 주세요.</p>
+
+        <div
+          id="drop-zone"
+          class="drop-zone"
+          role="button"
+          tabindex="0"
+          aria-describedby="drop-zone-hint"
+        >
+          <input
+            type="file"
+            id="file-input"
+            accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+            class="sr-only"
+          />
+          <div class="drop-zone-inner">
+            <div class="drop-icon" aria-hidden="true">+</div>
+            <div class="drop-copy">
+              <strong>그림 파일 넣기</strong>
+              <span id="drop-zone-hint">눌러서 선택하거나 끌어다 놓으세요 · 이미지 붙여넣기 가능 (PNG·JPEG·WebP)</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="upload-status" class="inline-notice" role="status" aria-live="polite" hidden></div>
+
+        <div id="asset-tray" class="asset-tray" hidden>
+          <div class="tray-header">
+            <span class="tray-title">넣은 그림</span>
+            <span class="tray-sub">역할은 언제든 바꿀 수 있어요</span>
+          </div>
+          <ul id="asset-list" class="asset-list"></ul>
+        </div>
+
+        <div class="field-group">
+          <label for="request-input" class="field-label">외형 설명 또는 요청</label>
+          <textarea
+            id="request-input"
+            class="request-input"
+            rows="3"
+            placeholder="예: 하얀 탐사복의 작은 로봇 · 머리만 은색으로 · 걷기 만들어 줘"
+          ></textarea>
+          <div class="input-helper-row">
+            <span class="input-hint">적으면 바로 지시문이 바뀌어요. <kbd>Enter</kbd>를 누르면 현재 작업으로 기록됩니다.</span>
+            <button type="button" id="apply-btn" class="btn btn-secondary btn-sm">이 요청 적용</button>
+          </div>
+        </div>
+
+        <details id="project-details" class="disclosure">
+          <summary class="disclosure-summary">기존 프로젝트 정보 (선택)</summary>
+          <div class="disclosure-body">
+            <p class="disclosure-note">이미 정해진 게임 조건이 있을 때만 적어 주세요. 비워 두어도 됩니다.</p>
+            <div class="optional-grid">
+              <label class="optional-field">
+                <span>시점</span>
+                <input type="text" id="ctx-viewpoint" placeholder="예: 측면, 2:1 쿼터뷰" />
+              </label>
+              <label class="optional-field">
+                <span>신체 슬롯 수</span>
+                <input type="text" id="ctx-slots" placeholder="예: 6개 신체 슬롯" />
+              </label>
+              <label class="optional-field optional-span">
+                <span>장비 메모</span>
+                <input type="text" id="ctx-equipment" placeholder="예: 양손 소총, 고정 장비 1개" />
+              </label>
+              <label class="optional-check optional-span">
+                <input type="checkbox" id="ctx-bg" />
+                <span>실제 게임 배경 이미지를 함께 확인할 수 있음</span>
+              </label>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="panel result-panel" aria-labelledby="result-heading">
+        <div class="panel-heading-row">
+          <h2 id="result-heading" class="panel-title">전달할 제작 지시문</h2>
+          <span id="result-badge" class="status-badge" hidden>지시문 준비됨</span>
+        </div>
+
+        <div id="empty-result" class="empty-state">
+          <p class="empty-title">아직 만든 지시문이 없어요.</p>
+          <p class="empty-desc">왼쪽에 캐릭터 그림 한 장이나 짧은 외형 설명을 넣으면, AI에 바로 복사해 줄 한국어 지시문이 여기에 나타나요.</p>
+        </div>
+
+        <div id="needs-design-box" class="needs-design-box" role="status" aria-live="polite" hidden>
+          <p id="needs-design-text"></p>
+        </div>
+
+        <div id="result-content" class="result-content" hidden>
+          <div class="summary-card">
+            <p id="result-summary" class="summary-text"></p>
+            <div id="result-scope-tags" class="scope-tags"></div>
+          </div>
+
+          <div id="clarification-box" class="clarification-box" hidden>
+            <p id="clarification-question" class="clarification-question"></p>
+            <div id="clarification-options" class="clarification-options"></div>
+          </div>
+
+          <div id="attachment-panel" class="attachment-panel" hidden>
+            <div class="attachment-header">
+              <strong id="attachment-heading">AI 대화에 함께 첨부할 그림</strong>
+              <span class="attachment-warning">글만 복사돼요. 아래 그림은 AI 대화에 따로 첨부해 주세요.</span>
+            </div>
+            <ol id="attachment-list" class="attachment-list"></ol>
+          </div>
+
+          <div class="copy-bar">
+            <button type="button" id="copy-btn" class="btn btn-primary btn-lg">지시문 복사</button>
+            <span id="copy-feedback" class="copy-feedback" role="status" aria-live="polite"></span>
+          </div>
+
+          <div class="context-actions" aria-label="이어서 할 작업">
+            <span class="context-actions-label">이어서 하기</span>
+            <div class="action-buttons">
+              <button type="button" id="act-approve" class="btn btn-chip" data-action="approve">기준으로 확정</button>
+              <button type="button" id="act-idle" class="btn btn-chip" data-action="idle">대기</button>
+              <button type="button" id="act-walk" class="btn btn-chip" data-action="walk">걷기</button>
+              <button type="button" id="act-edit" class="btn btn-chip" data-action="local_edit">이 부분만 수정</button>
+              <button type="button" id="act-diag" class="btn btn-chip" data-action="game_diagnosis">게임에서만 이상해</button>
+            </div>
+          </div>
+
+          <details id="prompt-details" class="disclosure">
+            <summary class="disclosure-summary">지시문 원문 보기</summary>
+            <div class="disclosure-body">
+              <textarea id="prompt-output" class="prompt-output" readonly rows="9" aria-label="복사할 지시문 원문"></textarea>
+            </div>
+          </details>
+
+          <details id="facts-details" class="disclosure">
+            <summary class="disclosure-summary">확인한 사실과 미확인 사항</summary>
+            <div class="disclosure-body">
+              <div id="facts-content" class="facts-grid"></div>
+            </div>
+          </details>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="src/color-metrics.js"></script>
+  <script src="src/analysis-cache.js"></script>
+  <script src="src/image-inspector.js"></script>
+  <script src="src/state.js"></script>
+  <script src="src/parser.js"></script>
+  <script src="src/rules.js"></script>
+  <script src="src/assembler.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>

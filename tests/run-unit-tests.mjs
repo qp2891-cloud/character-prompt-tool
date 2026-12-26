@@ -1,0 +1,346 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const colorMetrics = require("../src/color-metrics.js");
+const analysisCache = require("../src/analysis-cache.js");
+const stateMod = require("../src/state.js");
+const parser = require("../src/parser.js");
+const rules = require("../src/rules.js");
+const assembler = require("../src/assembler.js");
+
+function runPrompt(store, text, activeMode = "auto") {
+  if (activeMode !== "auto") {
+    store.setMode(activeMode);
+  }
+  store.setInputText(text, false);
+  const snap = store.getSnapshot();
+  const hasImage = snap.assetOrder.length > 0;
+  const hasOrigDesc = Boolean(snap.originalDescription && snap.originalDescription.trim());
+  const parsed = parser.parseRequest(snap.currentInputText, {
+    hasImage,
+    hasOriginalDesc: hasOrigDesc,
+    activeMode: snap.activeMode
+  });
+  const plan = rules.resolvePlan(snap, parsed);
+  const assembled = assembler.assemblePrompt(plan);
+  if (plan.status === "READY" && plan.taskSummary) {
+    store.commitTask(plan.taskSummary);
+  }
+  return { parsed, plan, assembled, snap };
+}
+
+function makeFakeAsset(overrides = {}) {
+  return {
+    displayName: "sample.png",
+    contentHash: "hash-" + Math.random().toString(16).slice(2, 10),
+    mime: "image/png",
+    format: "PNG",
+    byteSize: 1200,
+    width: 128,
+    height: 128,
+    hasAlphaChannel: true,
+    alpha: {
+      status: "INSPECTED",
+      totalPixels: 16384,
+      fullyTransparentCount: 1000,
+      semiTransparentCount: 0,
+      opaqueCount: 15384,
+      hasFullyTransparent: true,
+      hasSemiTransparent: false,
+      isAllOpaque: false
+    },
+    previewUrl: "data:image/png;base64,iVBORw0KGgo=",
+    ...overrides
+  };
+}
+
+test("T01: single image only produces prompt without mandatory tech settings or guessing appearance", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset({ displayName: "secret_hero_v3.png" }));
+  const { plan, assembled } = runPrompt(store, "");
+  assert.equal(plan.status, "READY");
+  assert.equal(assembled.ready, true);
+  assert.equal(assembled.requiredAttachmentCount, 1);
+  assert.match(assembled.promptText, /바로 쓸 수 있는지 판단/);
+  assert.match(assembled.promptText, /기존 원화를 그대로 유지/);
+  assert.match(assembled.promptText, /원본은 덮어쓰지 마/);
+  assert.doesNotMatch(assembled.promptText, /secret_hero_v3\.png/);
+  assert.doesNotMatch(assembled.promptText, /은색|갑옷|소총|드론/);
+  assert.doesNotMatch(assembled.promptText, /T01/);
+});
+
+test("T02: text-only description works without requesting an image upload", () => {
+  const store = stateMod.createStore();
+  const { plan, assembled } = runPrompt(store, "하얀 탐사복의 작은 로봇");
+  assert.equal(plan.status, "READY");
+  assert.equal(assembled.requiredAttachmentCount, 0);
+  assert.match(assembled.promptText, /하얀 탐사복의 작은 로봇/);
+  assert.doesNotMatch(assembled.promptText, /첨부한|이미지.*없다면.*요청/);
+});
+
+test("T03: scoped edit '머리만 은색으로' locks outfit and other colors", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const { assembled } = runPrompt(store, "머리만 은색으로");
+  assert.match(assembled.promptText, /머리/);
+  assert.match(assembled.promptText, /은색으로/);
+  assert.match(assembled.promptText, /의상/);
+  assert.match(assembled.promptText, /나머지 색은 모두 그대로 고정/);
+});
+
+test("T04: asymmetric front view preserves left-right details and leaves unseen back unconfirmed", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const { assembled } = runPrompt(store, "앞모습만 있는 비대칭 캐릭터");
+  assert.match(assembled.promptText, /좌우 비대칭 장식의 위치/);
+  assert.match(assembled.promptText, /뒷면/);
+  assert.match(assembled.promptText, /미확인/);
+});
+
+test("T05: image-based prompts have missing-attachment abort clause; text-only prompts do not", () => {
+  const storeImg = stateMod.createStore();
+  storeImg.addAsset(makeFakeAsset());
+  const rImg = runPrompt(storeImg, "걷기 만들어 줘");
+  assert.match(rImg.assembled.promptText, /읽을 수 없다면.*멈춰/);
+
+  const storeTxt = stateMod.createStore();
+  const rTxt = runPrompt(storeTxt, "하얀 탐사복의 작은 로봇");
+  assert.doesNotMatch(rTxt.assembled.promptText, /읽을 수 없다면|다시 요청/);
+});
+
+test("T06: biped side 6-frame walk specifies alternating contacts, horizontal row, and 6->1 loop", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const { assembled } = runPrompt(store, "두 발로 걷는 측면 캐릭터 6장 보행 만들어 줘");
+  assert.match(assembled.promptText, /1번 한 발 앞 착지/);
+  assert.match(assembled.promptText, /4번 반대 발 앞 착지/);
+  assert.match(assembled.promptText, /가로 한 줄/);
+  assert.match(assembled.promptText, /6번에서 1번으로/);
+  assert.match(assembled.promptText, /캐릭터 본인의 좌우, 진행 방향, 카메라에 가까운 쪽/);
+  assert.match(assembled.promptText, /통째로 좌우 반전하지 마/);
+  assert.match(assembled.promptText, /자유로운 팔은 반대쪽 다리와 함께 전진/);
+});
+
+test("T07: two-handed rifle walk keeps both grip points and removes free-arm swing instruction", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const { assembled } = runPrompt(store, "양손으로 소총을 들고 걷는 측면 6장 시트 만들어 줘");
+  assert.match(assembled.promptText, /양손 소총의 두 파지점 유지를 최우선/);
+  assert.doesNotMatch(assembled.promptText, /자유로운 팔은 반대쪽 다리와 함께 전진/);
+  assert.doesNotMatch(assembled.promptText, /자유로운 팔/);
+});
+
+test("T08: floating drone walk forbids creating legs or feet", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const { assembled } = runPrompt(store, "떠다니는 구형 드론 걷기 만들어 줘");
+  assert.match(assembled.promptText, /부유/);
+  assert.match(assembled.promptText, /발이나 다리를 새로 만들지 말고/);
+  assert.doesNotMatch(assembled.promptText, /한 발 앞 착지/);
+});
+
+test("T09: ALICE multi-direction + 6-slot swap method advice separates fixed vs swappable and compares 2D vs 3D-to-2D", () => {
+  const store = stateMod.createStore();
+  const { assembled } = runPrompt(store, "다방향 이동과 신체 교체 6슬롯, 고정 장비 1개와 교체형 팔 1개 캐릭터 제작법 비교해 줘");
+  assert.match(assembled.promptText, /고정 장비/);
+  assert.match(assembled.promptText, /교체형 팔/);
+  assert.match(assembled.promptText, /2D 제작 방식/);
+  assert.match(assembled.promptText, /3D 기반 2D 출력/);
+  assert.match(assembled.promptText, /투명 PNG 스프라이트 시트/);
+  assert.match(assembled.promptText, /기본 몸체 1개/);
+  assert.match(assembled.promptText, /다른 캐릭터의 기본값으로 넘기지 마/);
+
+  // New character reset isolates conditions completely
+  store.resetCharacter();
+  const afterReset = runPrompt(store, "하얀 탐사복의 작은 로봇");
+  assert.doesNotMatch(afterReset.assembled.promptText, /6개 신체 슬롯|3D 기반/);
+});
+
+test("T10: game-only thigh clipping triggers occlusion/draw-order diagnosis with no image edit instruction", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const { assembled } = runPrompt(store, "그림은 정상인데 게임에서만 허벅지가 잘려");
+  assert.equal(assembled.intent, "game_diagnosis");
+  assert.match(assembled.promptText, /그림을 재생성하거나 수정하지 마/);
+  assert.match(assembled.promptText, /가림 처리/);
+  assert.match(assembled.promptText, /표시 순서/);
+  assert.doesNotMatch(assembled.promptText, /손목 경계|새로 그려/);
+});
+
+test("T11 & T18: 4th frame left hand edit separates baseline & target, locks wrist boundary, protects original", () => {
+  const store = stateMod.createStore();
+  const baseId = store.addAsset(makeFakeAsset({ displayName: "approved.png", contentHash: "aaa111" }));
+  store.approveAsset(baseId);
+  store.addAsset(makeFakeAsset({ displayName: "frame4_bad.png", contentHash: "bbb222" }), "defect");
+  const { assembled, snap } = runPrompt(store, "4번 왼손만 고쳐 줘");
+  assert.equal(assembled.requiredAttachmentCount, 2);
+  assert.match(assembled.promptText, /첫 번째 첨부는 승인본 기준 그림/);
+  assert.match(assembled.promptText, /두 번째 첨부는 수정할 4번 프레임/);
+  assert.match(assembled.promptText, /왼쪽 어깨에서 팔꿈치와 손목까지/);
+  assert.match(assembled.promptText, /손목 경계까지만 수정/);
+  assert.match(assembled.promptText, /오른손을 반전해 붙이지 마/);
+  assert.match(assembled.promptText, /원본은 덮어쓰지 마/);
+  assert.match(assembled.promptText, /이 범위만 편집할 수 없다면 전체를 다시 그리지 말고/);
+  assert.equal(snap.originalAssetId, baseId);
+});
+
+test("T11 sheet: wide sprite sheet uses left-to-right ordinal cell description without asking to crop", () => {
+  const store = stateMod.createStore();
+  const baseId = store.addAsset(makeFakeAsset({ contentHash: "base-hash", width: 128, height: 128 }));
+  store.approveAsset(baseId);
+  store.addAsset(makeFakeAsset({ contentHash: "sheet-hash", width: 768, height: 128 }), "defect");
+  const { assembled } = runPrompt(store, "4번 왼손만 고쳐 줘");
+  assert.match(assembled.promptText, /두 번째 첨부 시트의 왼쪽에서 네 번째 칸/);
+  assert.match(assembled.promptText, /별도로 자르라고 요구하지 말고/);
+});
+
+test("T12: missing background keeps background contrast/visibility marked unverified", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const { assembled } = runPrompt(store, "걷기 만들어 줘");
+  assert.match(assembled.promptText, /미확인/);
+  assert.doesNotMatch(assembled.promptText, /시인성.*통과|대비.*확인됨/);
+});
+
+test("T13: alpha stats distinguish fully transparent, semi-transparent, and opaque accurately", () => {
+  // 2x2 image: 1 transparent, 1 semi, 2 opaque
+  const rgba = new Uint8ClampedArray([
+    255, 0, 0, 0,
+    0, 255, 0, 128,
+    0, 0, 255, 255,
+    255, 255, 0, 255
+  ]);
+  const stats = colorMetrics.analyzeAlphaPixels(rgba, 2, 2);
+  assert.equal(stats.status, "INSPECTED");
+  assert.equal(stats.hasFullyTransparent, true);
+  assert.equal(stats.hasSemiTransparent, true);
+  assert.equal(stats.isAllOpaque, false);
+  assert.equal(stats.fullyTransparentCount, 1);
+  assert.equal(stats.semiTransparentCount, 1);
+
+  const hsl = colorMetrics.rgbToHsl(255, 0, 0);
+  assert.equal(hsl.h, 0);
+  assert.equal(hsl.s, 100);
+  assert.equal(hsl.l, 50);
+});
+
+test("T14: yellow background + yellow detail/antenna robot forbids global color deletion", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const { assembled } = runPrompt(store, "노란 배경의 로봇인데 노란 장식과 가는 안테나가 있어");
+  assert.match(assembled.promptText, /일괄 삭제하지 말고/);
+  assert.match(assembled.promptText, /안테나/);
+});
+
+test("T15: non-humanoid / stylized illustration forbids inventing human face or joints", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const { assembled } = runPrompt(store, "비인간형 크리처 기준 그림 만들어 줘");
+  assert.match(assembled.promptText, /얼굴이나 전신 관절을 임의로 확정하지 마/);
+});
+
+test("T16: content-hash cache isolates same-filename replacement and dedupes in-flight work", async () => {
+  const cache = analysisCache.createAnalysisCache();
+  let calls = 0;
+  const runner = () => new Promise((resolve) => {
+    calls += 1;
+    setTimeout(() => resolve({ n: calls }), 20);
+  });
+
+  const [a, b] = await Promise.all([
+    cache.getOrRun("hash-A", "image-meta", "v1", runner),
+    cache.getOrRun("hash-A", "image-meta", "v1", runner)
+  ]);
+  assert.equal(calls, 1);
+  assert.equal(b.deduped, true);
+  assert.deepEqual(a.value, b.value);
+
+  const c = await cache.getOrRun("hash-B", "image-meta", "v1", runner);
+  assert.equal(calls, 2);
+  assert.notEqual(a.key, c.key);
+
+  const seq1 = cache.nextRequestSeq();
+  const seq2 = cache.nextRequestSeq();
+  assert.equal(cache.isLatestSeq(seq1), false);
+  assert.equal(cache.isLatestSeq(seq2), true);
+});
+
+test("Overrides: '소총 없이 8장' clears prior rifle and 6-frame rule completely", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const first = runPrompt(store, "양손으로 소총을 들고 걷는 측면 6장 시트 만들어 줘");
+  assert.match(first.assembled.promptText, /양손 소총/);
+  assert.match(first.assembled.promptText, /6장|6칸/);
+
+  const second = runPrompt(store, "소총 없이 8장");
+  assert.match(second.assembled.promptText, /8장|8칸/);
+  assert.doesNotMatch(second.assembled.promptText, /양손 소총/);
+  assert.doesNotMatch(second.assembled.promptText, /6칸|6장/);
+});
+
+test("Overrides: '다섯 번째 오른손만' replaces prior 4th-frame left-hand rules completely", () => {
+  const store = stateMod.createStore();
+  const baseId = store.addAsset(makeFakeAsset({ contentHash: "h1" }));
+  store.approveAsset(baseId);
+  store.addAsset(makeFakeAsset({ contentHash: "h2" }), "defect");
+
+  runPrompt(store, "4번 왼손만 고쳐 줘");
+  const follow = runPrompt(store, "왼손만 다시");
+  assert.match(follow.assembled.promptText, /4번 프레임/);
+  assert.match(follow.assembled.promptText, /왼손/);
+
+  const replaced = runPrompt(store, "다섯 번째 오른손만");
+  assert.match(replaced.assembled.promptText, /5번 프레임/);
+  assert.match(replaced.assembled.promptText, /오른손/);
+  assert.doesNotMatch(replaced.assembled.promptText, /4번 프레임/);
+  assert.doesNotMatch(replaced.assembled.promptText, /왼쪽 어깨/);
+  assert.doesNotMatch(replaced.assembled.promptText, /왼손과 맞닿은/);
+});
+
+test("Game diagnosis after 4th left-hand follow-up does NOT leak Flip/UV/bone hypotheses (Appendix 4)", () => {
+  const store = stateMod.createStore();
+  const baseId = store.addAsset(makeFakeAsset({ contentHash: "h1" }));
+  store.approveAsset(baseId);
+  store.addAsset(makeFakeAsset({ contentHash: "h2" }), "defect");
+  runPrompt(store, "4번 왼손만 고쳐 줘");
+  runPrompt(store, "왼손만 다시");
+  const diag = runPrompt(store, "그림은 정상이고 게임에서만 그래");
+  assert.equal(diag.assembled.intent, "game_diagnosis");
+  assert.match(diag.assembled.promptText, /4번 프레임의 왼손은/);
+  assert.match(diag.assembled.promptText, /그림을 재생성하거나 수정하지 마/);
+  assert.match(diag.assembled.promptText, /어떤 순서로 무엇을 확인할지/);
+  assert.match(diag.assembled.promptText, /확인하지 않은 설정값이나 원인을 단정하지 마/);
+  assert.doesNotMatch(diag.assembled.promptText, /Flip|음수 스케일|UV|소켓|본·|본\/|본\s*회전|뼈대/i);
+});
+
+test("Appendix 4 D15 exact input preserves symptom '뒤집혀 보여' without leaking engine hypotheses", () => {
+  const store = stateMod.createStore();
+  const diag = runPrompt(store, "4번 프레임의 왼손은 그림에서 정상인데 게임에서만 뒤집혀 보여. 어떻게 처리해야 해?");
+  assert.equal(diag.assembled.intent, "game_diagnosis");
+  assert.equal(diag.assembled.requiredAttachmentCount, 0);
+  assert.match(diag.assembled.promptText, /4번 프레임의 왼손은 그림에서 정상인데 게임에서만 뒤집혀 보여/);
+  assert.match(diag.assembled.promptText, /그림을 재생성하거나 수정하지 마/);
+  assert.match(diag.assembled.promptText, /확인하지 않은 설정값이나 원인을 단정하지 마/);
+  assert.doesNotMatch(diag.assembled.promptText, /Flip|음수 스케일|UV|소켓|본·|본\/|본\s*회전|뼈대/i);
+});
+
+test("Bare action with no image and no description prompts for character design first", () => {
+  const store = stateMod.createStore();
+  const { plan, assembled } = runPrompt(store, "걷기 만들어 줘");
+  assert.equal(plan.status, "NEEDS_DESIGN");
+  assert.equal(assembled.ready, false);
+  assert.match(assembled.summary, /캐릭터 원화를 넣거나/);
+});
+
+test("Local file paths are sanitized out of prompts and SHA-256 matches known vector", () => {
+  assert.equal(
+    colorMetrics.sha256Hex("abc"),
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  );
+  const store = stateMod.createStore();
+  const { assembled } = runPrompt(store, "C:\\Users\\test\\secret\\hero.png 하얀 로봇");
+  assert.doesNotMatch(assembled.promptText, /C:\\Users\\test/);
+  assert.match(assembled.promptText, /로컬 경로 제외/);
+});

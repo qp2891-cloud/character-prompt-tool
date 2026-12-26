@@ -1,0 +1,456 @@
+import json
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import urllib.parse
+import zipfile
+import zlib
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ZIP_PATH = PROJECT_ROOT.parent / "CharacterPromptTool-v0.1.zip"
+SCRATCH_CAPTURE_ENV = os.environ.get("CPT_CAPTURE_JSON", "").strip()
+SCRATCH_CAPTURE = Path(SCRATCH_CAPTURE_ENV) if SCRATCH_CAPTURE_ENV else None
+
+
+def make_png_bytes(width: int, height: int, pixel_fn) -> bytes:
+    """Create a valid RGBA PNG (color type 6) using stdlib only."""
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)  # filter type 0 (None)
+        for x in range(width):
+            r, g, b, a = pixel_fn(x, y)
+            raw.extend((r, g, b, a))
+
+    def chunk(ctype: bytes, data: bytes) -> bytes:
+        c = ctype + data
+        crc = zlib.crc32(c) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    idat = zlib.compress(bytes(raw), level=6)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
+def file_url(path: Path) -> str:
+    posix = path.resolve().as_posix()
+    return "file:///" + urllib.parse.quote(posix, safe="/:")
+
+
+def launch_browser(p):
+    candidates = [
+        None,
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    ]
+    last_err = None
+    for exe in candidates:
+        try:
+            kwargs = {"headless": True}
+            if exe:
+                if not os.path.exists(exe):
+                    continue
+                kwargs["executable_path"] = exe
+            browser = p.chromium.launch(**kwargs)
+            return browser, exe or "playwright-bundled-chromium"
+        except Exception as exc:
+            last_err = exc
+    raise RuntimeError(f"Could not launch any Chromium browser: {last_err}")
+
+
+def main():
+    results = []
+    captures = {}
+    external_requests = []
+    console_errors = []
+    page_errors = []
+
+    def record(name: str, passed: bool, detail: str = ""):
+        results.append({"name": name, "passed": passed, "detail": detail})
+        status = "PASS" if passed else "FAIL"
+        print(f"[{status}] {name}" + (f" :: {detail}" if detail else ""))
+        if not passed:
+            raise AssertionError(f"Failed check: {name} :: {detail}")
+
+    with tempfile.TemporaryDirectory(prefix="cpt_e2e_") as tmp_str:
+        tmp = Path(tmp_str)
+        # Create valid PNG fixtures outside the ZIP
+        hero_png = tmp / "hero_semi.png"
+        hero_png.write_bytes(
+            make_png_bytes(
+                64,
+                64,
+                lambda x, y: (
+                    (0, 0, 0, 0)
+                    if x < 10
+                    else (40, 120, 100, 128)
+                    if x < 20
+                    else (22, 58, 53, 255)
+                ),
+            )
+        )
+        sheet_png = tmp / "walk_sheet_6f.png"
+        sheet_png.write_bytes(
+            make_png_bytes(
+                384,
+                64,
+                lambda x, y: (0, 0, 0, 0) if (x % 64) < 8 else (210, 120, 40, 255),
+            )
+        )
+        # Same filename, different bytes for T16 race test
+        race_dir1 = tmp / "old_dir"
+        race_dir2 = tmp / "new_dir"
+        race_dir1.mkdir()
+        race_dir2.mkdir()
+        same_v1 = race_dir1 / "character.png"
+        same_v2 = race_dir2 / "character.png"
+        same_v1.write_bytes(make_png_bytes(32, 32, lambda x, y: (200, 40, 40, 255)))
+        same_v2.write_bytes(make_png_bytes(48, 48, lambda x, y: (40, 80, 220, 255)))
+
+        corrupt_png = tmp / "corrupt.png"
+        corrupt_png.write_bytes(b"NOT_A_REAL_PNG_FILE_CONTENT_12345")
+
+        # Extract ZIP to a folder with Korean characters and spaces (build temp ZIP if missing)
+        effective_zip = ZIP_PATH
+        if not effective_zip.exists():
+            effective_zip = tmp / "CharacterPromptTool-temp.zip"
+            runtime_files = ["index.html", "styles.css", "README.md"] + sorted(
+                f"src/{p.name}" for p in (PROJECT_ROOT / "src").glob("*.js")
+            )
+            with zipfile.ZipFile(effective_zip, "w", zipfile.ZIP_DEFLATED) as zf_build:
+                for rel in runtime_files:
+                    zf_build.write(PROJECT_ROOT / rel, f"CharacterPromptTool/{rel}")
+
+        korean_dir = tmp / "한글 경로 테스트"
+        korean_dir.mkdir()
+        with zipfile.ZipFile(effective_zip, "r") as zf:
+            zf.extractall(korean_dir)
+        zip_index = korean_dir / "CharacterPromptTool" / "index.html"
+        assert zip_index.exists(), f"Extracted index.html missing: {zip_index}"
+
+        with sync_playwright() as p:
+            browser, browser_id = launch_browser(p)
+            print(f"BROWSER_ENGINE: {browser_id}")
+
+            context = browser.new_context(viewport={"width": 1280, "height": 900})
+            page = context.new_page()
+
+            def on_request(req):
+                if req.url.startswith("http://") or req.url.startswith("https://"):
+                    external_requests.append(req.url)
+
+            page.on("request", on_request)
+            page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+            page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+            # --- 1. Main app sequential workflow ---
+            page.goto(file_url(PROJECT_ROOT / "index.html"))
+            page.wait_for_selector("#request-input")
+
+            # Initial empty state (no fake character pre-filled, no mandatory settings visible)
+            record(
+                "E2E-01 Initial empty state & zero fake character",
+                page.is_visible("#empty-result") and not page.is_visible("#result-content"),
+            )
+
+            # Bare action without design prompts for design input
+            page.fill("#request-input", "걷기 만들어 줘")
+            page.wait_for_selector("#needs-design-box:not([hidden])")
+            record(
+                "E2E-02 Bare walk without design asks for design first",
+                "캐릭터 원화를 넣거나" in page.inner_text("#needs-design-text"),
+            )
+            page.fill("#request-input", "")
+
+            # Upload original semi-transparent PNG (T13)
+            page.set_input_files("#file-input", str(hero_png))
+            page.wait_for_selector("#result-content:not([hidden])")
+            page.wait_for_selector("#asset-tray:not([hidden])")
+            # Inspect metadata inside facts disclosure
+            page.click("#facts-details > summary")
+            facts_text = page.inner_text("#facts-content")
+            p_base = page.input_value("#prompt-output")
+            captures["single_image_base"] = p_base
+            record(
+                "E2E-03 Single image auto-generates prompt & distinguishes semi-transparent alpha (T01, T13)",
+                ("캔버스 64×64px" in facts_text)
+                and ("완전 투명 픽셀 있음" in facts_text)
+                and ("반투명 픽셀 있음" in facts_text)
+                and ("바로 쓸 수 있는지 판단" in p_base)
+                and ("hero_semi.png" not in p_base),
+                facts_text[:120].replace("\n", " "),
+            )
+
+            # Confirm baseline
+            page.click("#act-approve")
+            approve_notice = page.inner_text("#upload-status")
+            record(
+                "E2E-04 Approve baseline locks original as approved",
+                "기준으로 확정했어요" in approve_notice,
+            )
+
+            # "걷기 만들어 줘"
+            page.fill("#request-input", "걷기 만들어 줘")
+            page.press("#request-input", "Enter")
+            p_walk = page.input_value("#prompt-output")
+            captures["walk_generic"] = p_walk
+            record(
+                "E2E-05 Walk prompt shows 1 attachment and observation-first rules",
+                ("보이는 몸의 구조와 이동 방식" in p_walk)
+                and ("1장" in page.inner_text("#attachment-heading"))
+                and ("글만 복사돼요" in page.inner_text("#attachment-panel")),
+            )
+
+            # Switch to local edit & upload 6-frame sheet as defect target
+            page.click("#act-edit")
+            page.set_input_files("#file-input", str(sheet_png))
+            page.wait_for_function("() => document.querySelectorAll('#asset-list .asset-item').length === 2")
+
+            # "4번 왼손만"
+            page.fill("#request-input", "4번 왼손만")
+            page.press("#request-input", "Enter")
+            p_edit4 = page.input_value("#prompt-output")
+            captures["edit_4th_left_hand_sheet"] = p_edit4
+            att_count = page.locator("#attachment-list .attachment-item").count()
+            record(
+                "E2E-06 '4번 왼손만' uses 2 attachments and sheet ordinal cell without crop demand",
+                att_count == 2
+                and ("두 번째 첨부 시트의 왼쪽에서 네 번째 칸" in p_edit4)
+                and ("별도로 자르라고 요구하지 말고" in p_edit4)
+                and ("손목 경계까지만 수정" in p_edit4),
+                f"attachments={att_count}",
+            )
+
+            # "왼손만 다시"
+            page.fill("#request-input", "왼손만 다시")
+            page.press("#request-input", "Enter")
+            p_repeat = page.input_value("#prompt-output")
+            record(
+                "E2E-07 '왼손만 다시' keeps 4th frame & left hand context",
+                ("왼쪽에서 네 번째 칸" in p_repeat) and ("왼손" in p_repeat),
+            )
+
+            # "그림은 정상이고 게임에서만 그래"
+            page.fill("#request-input", "그림은 정상이고 게임에서만 그래")
+            page.press("#request-input", "Enter")
+            p_diag = page.input_value("#prompt-output")
+            captures["game_diagnosis_followup"] = p_diag
+            record(
+                "E2E-08 '그림은 정상이고 게임에서만 그래' switches to diagnosis with zero edit instructions",
+                ("4번 프레임의 왼손은" in p_diag)
+                and ("그림을 재생성하거나 수정하지 마" in p_diag)
+                and ("손목 경계" not in p_diag)
+                and ("Flip" not in p_diag)
+                and ("음수 스케일" not in p_diag),
+            )
+
+            # Undo restores previous step
+            page.click("#undo-btn")
+            undone_text = page.input_value("#request-input")
+            # Verify undo actually leaves diagnosis mode and restores previous editing state
+            p_after_undo = page.input_value("#prompt-output")
+            record(
+                "E2E-09 Undo restores prior step cleanly",
+                ("그림을 재생성하거나 수정하지 마" not in p_after_undo)
+                and (undone_text != "그림은 정상이고 게임에서만 그래"),
+                f"restored_input={undone_text!r}",
+            )
+
+            # New character clears everything
+            page.click("#reset-btn")
+            record(
+                "E2E-10 New character clears assets, request, and result",
+                page.is_visible("#empty-result")
+                and page.locator("#asset-list .asset-item").count() == 0
+                and page.input_value("#request-input") == "",
+            )
+
+            # --- 2. Overrides: "소총 없이 8장" & "다섯 번째 오른손만" ---
+            page.set_input_files("#file-input", str(hero_png))
+            page.wait_for_selector("#result-content:not([hidden])")
+            page.fill("#request-input", "양손으로 소총을 들고 걷는 측면 6장 시트 만들어 줘")
+            page.press("#request-input", "Enter")
+            p_rifle = page.input_value("#prompt-output")
+            captures["rifle_side_6f"] = p_rifle
+            page.fill("#request-input", "소총 없이 8장")
+            page.press("#request-input", "Enter")
+            p_override_walk = page.input_value("#prompt-output")
+            record(
+                "E2E-11 '소총 없이 8장' removes prior rifle and 6-frame constraints",
+                ("양손 소총" in p_rifle)
+                and ("8장" in p_override_walk or "8칸" in p_override_walk)
+                and ("양손 소총" not in p_override_walk)
+                and ("6칸" not in p_override_walk and "6장" not in p_override_walk),
+            )
+
+            page.fill("#request-input", "4번 왼손만 고쳐 줘")
+            page.press("#request-input", "Enter")
+            page.fill("#request-input", "다섯 번째 오른손만")
+            page.press("#request-input", "Enter")
+            p_fifth_right = page.input_value("#prompt-output")
+            record(
+                "E2E-12 '다섯 번째 오른손만' replaces 4th frame & left hand completely",
+                ("5번 프레임" in p_fifth_right)
+                and ("오른손" in p_fifth_right)
+                and ("오른쪽 어깨" in p_fifth_right)
+                and ("오른손과 맞닿은" in p_fifth_right)
+                and ("4번 프레임" not in p_fifth_right)
+                and ("왼쪽 어깨" not in p_fifth_right)
+                and ("왼손과 맞닿은" not in p_fifth_right),
+                p_fifth_right.replace("\n", " / ")[:160],
+            )
+
+            # --- 3. Corrupt file upload keeps existing baseline ---
+            prev_asset_count = page.locator("#asset-list .asset-item").count()
+            page.set_input_files("#file-input", str(corrupt_png))
+            page.wait_for_function(
+                "() => document.querySelector('#upload-status').classList.contains('is-error')"
+            )
+            err_msg = page.inner_text("#upload-status")
+            record(
+                "E2E-13 Corrupt file shows error and preserves existing baseline",
+                ("기존 기준은 그대로 유지했어요" in err_msg)
+                and page.locator("#asset-list .asset-item").count() == prev_asset_count,
+                err_msg,
+            )
+
+            # --- 4. Clipboard denial fallback (never claims false success) ---
+            page.evaluate(
+                """() => {
+                    window.__CPT_TEST_HOOKS__ = { forceClipboardDeny: true };
+                    Object.defineProperty(navigator, 'clipboard', {
+                        configurable: true,
+                        value: { writeText: () => Promise.reject(new Error('Denied')) }
+                    });
+                    document.execCommand = () => false;
+                }"""
+            )
+            page.click("#copy-btn")
+            page.wait_for_timeout(150)
+            fb = page.inner_text("#copy-feedback")
+            details_open = page.evaluate("() => document.getElementById('prompt-details').open")
+            record(
+                "E2E-14 Denied clipboard expands raw text & warns without false success",
+                details_open and ("Ctrl+C" in fb) and ("복사했어요" not in fb),
+                fb,
+            )
+
+            # --- 5. Text paste is NOT hijacked ---
+            page.fill("#request-input", "")
+            page.focus("#request-input")
+            page.evaluate(
+                """() => {
+                    const el = document.getElementById('request-input');
+                    const dt = new DataTransfer();
+                    dt.setData('text/plain', '하얀 탐사복의 작은 로봇');
+                    const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+                    const notCanceled = el.dispatchEvent(ev);
+                    window.__pasteNotCanceled = notCanceled;
+                }"""
+            )
+            not_canceled = page.evaluate("() => window.__pasteNotCanceled")
+            record(
+                "E2E-15 Plain text paste event is NOT hijacked/prevented",
+                not_canceled is True,
+            )
+
+            # --- 6. Narrow viewport (375x812) has zero horizontal overflow ---
+            page.set_viewport_size({"width": 375, "height": 812})
+            page.wait_for_timeout(100)
+            overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+            record(
+                "E2E-16 Narrow viewport (375px) has no horizontal overflow",
+                overflow <= 1,
+                f"overflow={overflow}px",
+            )
+            page.set_viewport_size({"width": 1280, "height": 900})
+
+            # --- 7. Keyboard navigation check ---
+            page.focus("#drop-zone")
+            focused_id = page.evaluate("() => document.activeElement.id")
+            record("E2E-17 Drop zone is keyboard focusable", focused_id == "drop-zone")
+
+            # --- 8. T16 delayed same-filename replacement race condition ---
+            page.goto(file_url(PROJECT_ROOT / "index.html"))
+            page.wait_for_selector("#request-input")
+            page.evaluate(
+                """() => {
+                    window.__CPT_TEST_HOOKS__ = {
+                        getDelayMs: (name, hash) => {
+                            if (!window.__seenHashes) window.__seenHashes = [];
+                            window.__seenHashes.push(hash);
+                            return window.__seenHashes.length === 1 ? 450 : 10;
+                        }
+                    };
+                }"""
+            )
+            # Trigger first slow upload (32x32), then immediately trigger fast upload (48x48) with same filename "character.png"
+            page.set_input_files("#file-input", str(same_v1))
+            page.wait_for_timeout(40)
+            page.set_input_files("#file-input", str(same_v2))
+            page.wait_for_timeout(700)
+            final_dims = page.evaluate(
+                """() => {
+                    const st = window.CPT.app.getState();
+                    return st.assetOrder.map(id => st.assets[id].width + 'x' + st.assets[id].height);
+                }"""
+            )
+            record(
+                "E2E-18 T16 delayed same-filename upload discards stale result",
+                final_dims == ["48x48"],
+                f"final_dims={final_dims}",
+            )
+
+            # --- 9. Reload resets tab state (no localStorage persistence) ---
+            ls_len = page.evaluate("() => localStorage.length")
+            page.reload()
+            page.wait_for_selector("#empty-result")
+            reloaded_assets = page.locator("#asset-list .asset-item").count()
+            record(
+                "E2E-19 Reload clears state & localStorage stays empty",
+                ls_len == 0 and reloaded_assets == 0 and page.is_visible("#empty-result"),
+                f"localStorage_len={ls_len}",
+            )
+
+            # --- 10. Extracted ZIP smoke test in Korean + space path ---
+            page_zip = context.new_page()
+            page_zip.on("request", on_request)
+            page_zip.on("pageerror", lambda err: page_errors.append(str(err)))
+            page_zip.goto(file_url(zip_index))
+            page_zip.wait_for_selector("#request-input")
+            page_zip.fill("#request-input", "하얀 탐사복의 작은 로봇")
+            page_zip.wait_for_selector("#result-content:not([hidden])")
+            p_zip_txt = page_zip.input_value("#prompt-output")
+            captures["text_only_robot"] = p_zip_txt
+            att_hidden = page_zip.evaluate("() => document.getElementById('attachment-panel').hidden")
+            record(
+                "E2E-20 Extracted ZIP runs under Korean+space file:// path (text-only hides attachment panel)",
+                ("하얀 탐사복의 작은 로봇" in p_zip_txt) and att_hidden is True,
+            )
+
+            # --- 11. Zero external requests & zero page/console errors ---
+            record(
+                "E2E-21 Zero external network requests (T17 offline guarantee)",
+                len(external_requests) == 0,
+                f"external={external_requests}",
+            )
+            record(
+                "E2E-22 Zero uncaught page errors or console errors",
+                len(page_errors) == 0 and len(console_errors) == 0,
+                f"page_errors={page_errors}, console_errors={console_errors}",
+            )
+
+            browser.close()
+
+    if SCRATCH_CAPTURE is not None:
+        SCRATCH_CAPTURE.parent.mkdir(parents=True, exist_ok=True)
+        SCRATCH_CAPTURE.write_text(json.dumps(captures, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"SUMMARY: {sum(1 for r in results if r['passed'])}/{len(results)} PASS")
+
+
+if __name__ == "__main__":
+    main()
