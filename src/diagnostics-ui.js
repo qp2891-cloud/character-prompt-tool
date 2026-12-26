@@ -29,6 +29,7 @@
     emptyStage: document.getElementById("diag-empty-stage"),
 
     stage2dWrap: document.getElementById("diag-2d-stage"),
+    annotHint: document.getElementById("diag-annot-hint"),
     canvas2d: document.getElementById("diag-2d-canvas"),
     bgChecker: document.getElementById("diag-bg-checker"),
     bgDark: document.getElementById("diag-bg-dark"),
@@ -37,6 +38,8 @@
     customBgBtn: document.getElementById("diag-custom-bg-btn"),
     customBgInput: document.getElementById("diag-custom-bg-input"),
     clearBgBtn: document.getElementById("diag-clear-bg-btn"),
+    saveOverlayBtn: document.getElementById("diag-save-overlay-btn"),
+    saveOverlayFb: document.getElementById("diag-save-overlay-fb"),
 
     stage3dWrap: document.getElementById("diag-3d-stage"),
     canvas3d: document.getElementById("diag-3d-canvas"),
@@ -51,6 +54,9 @@
     tabSheet: document.getElementById("qa-tab-sheet"),
     compareBadge: document.getElementById("qa-compare-badge"),
     sheetBadge: document.getElementById("qa-sheet-badge"),
+    gridMismatchBanner: document.getElementById("qa-grid-mismatch-banner"),
+    gridMismatchText: document.getElementById("qa-grid-mismatch-text"),
+    gridSyncBtn: document.getElementById("qa-grid-sync-btn"),
     paneAuto: document.getElementById("qa-pane-auto"),
     paneCompare: document.getElementById("qa-pane-compare"),
     paneSheet: document.getElementById("qa-pane-sheet"),
@@ -71,8 +77,22 @@
     compareResult: document.getElementById("qa-compare-result"),
     compareSummary: document.getElementById("qa-compare-summary"),
     diffTbody: document.getElementById("qa-diff-tbody"),
+    humanBox: document.getElementById("qa-human-box"),
     humanPass: document.getElementById("qa-human-pass"),
     humanMismatch: document.getElementById("qa-human-mismatch"),
+    annotSection: document.getElementById("qa-annot-section"),
+    annotOff: document.getElementById("qa-annot-off"),
+    annotJoint: document.getElementById("qa-annot-joint"),
+    annotPoint: document.getElementById("qa-annot-point"),
+    annotBox: document.getElementById("qa-annot-box"),
+    jointPicker: document.getElementById("qa-joint-picker"),
+    jointTemplateBtn: document.getElementById("qa-joint-template-btn"),
+    partPicker: document.getElementById("qa-part-picker"),
+    partCustom: document.getElementById("qa-part-custom"),
+    annotList: document.getElementById("qa-annot-list"),
+    annotSaveImg: document.getElementById("qa-annot-save-img"),
+    annotClear: document.getElementById("qa-annot-clear"),
+    annotFb: document.getElementById("qa-annot-fb"),
     humanNote: document.getElementById("qa-human-note"),
     fixBox: document.getElementById("qa-fix-box"),
     copyFixBtn: document.getElementById("qa-copy-fix-btn"),
@@ -83,11 +103,15 @@
     cols4: document.getElementById("qa-cols-4"),
     cols6: document.getElementById("qa-cols-6"),
     cols8: document.getElementById("qa-cols-8"),
+    colsInput: document.getElementById("qa-cols-input"),
     colsAuto: document.getElementById("qa-cols-auto"),
     rows1: document.getElementById("qa-rows-1"),
     rows2: document.getElementById("qa-rows-2"),
     rows3: document.getElementById("qa-rows-3"),
     rows4: document.getElementById("qa-rows-4"),
+    rows5: document.getElementById("qa-rows-5"),
+    rows6: document.getElementById("qa-rows-6"),
+    rowsInput: document.getElementById("qa-rows-input"),
     rowSelectWrap: document.getElementById("qa-row-select-wrap"),
     rowSelect: document.getElementById("qa-row-select"),
     fps6: document.getElementById("qa-fps-6"),
@@ -101,6 +125,8 @@
     animNext: document.getElementById("qa-anim-next"),
     animGuides: document.getElementById("qa-anim-guides"),
     animOnion: document.getElementById("qa-anim-onion"),
+    animStripBgWrap: document.getElementById("qa-anim-strip-bg-wrap"),
+    animStripBg: document.getElementById("qa-anim-strip-bg"),
     sheetMetrics: document.getElementById("qa-sheet-metrics")
   };
 
@@ -136,6 +162,16 @@
     aiComparison: null,
     humanVerdict: null,
     humanNote: "",
+    // 2D human annotation state
+    last2dPreviewRect: { dx: 0, dy: 0, drawW: 0, drawH: 0 },
+    annotTool: "off", // "off" | "joint" | "point" | "box"
+    annotJointId: "head",
+    annotPartId: "rarm",
+    annotCustomLabel: "",
+    humanAnnotations: [],
+    nextAnnotId: 1,
+    draftBox: null,
+    draggingAnnotId: null,
     // 2D sheet player state
     sheetCols: 6,
     sheetRows: 1,
@@ -145,6 +181,10 @@
     sheetFrameIndex: 0,
     sheetShowGuides: true,
     sheetOnionSkin: false,
+    sheetIsOpaqueSolidBg: false,
+    sheetStripBgPreview: true,
+    sheetPreviewCleanCanvas: null,
+    sheetDetectedGrid: null,
     sheetReport: null
   };
 
@@ -310,6 +350,172 @@
     }
   }
 
+  function getSheetDisplayCanvas() {
+    if (state.sheetIsOpaqueSolidBg && state.sheetStripBgPreview && state.sheetPreviewCleanCanvas) {
+      return state.sheetPreviewCleanCanvas;
+    }
+    return state.sheetSourceCanvas || state.imageCanvas;
+  }
+
+  function getActivePartLabel() {
+    var custom = String(state.annotCustomLabel || "").trim();
+    if (custom) return custom.slice(0, 32);
+    var presets = AQ.HUMAN_PART_PRESETS || [];
+    for (var i = 0; i < presets.length; i++) {
+      if (presets[i].id === state.annotPartId) return presets[i].label;
+    }
+    return state.annotPartId || "부위";
+  }
+
+  function getJointPresetById(id) {
+    var list = AQ.HUMAN_JOINT_PRESETS || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) return list[i];
+    }
+    return list[0] || { id: "head", label: "머리", rx: 0.5, ry: 0.12 };
+  }
+
+  function resetHumanAnnotations() {
+    state.humanAnnotations = [];
+    state.annotTool = "off";
+    state.draftBox = null;
+    state.draggingAnnotId = null;
+    state.annotJointId = "head";
+  }
+
+  function getCurrentCharacterRole() {
+    if (CPT.app && typeof CPT.app.getState === "function") {
+      var snap = CPT.app.getState();
+      if (snap && snap.characterRole === "customizable") return "customizable";
+    }
+    return "fixed";
+  }
+
+  function buildCurrentAiRequestPrompt() {
+    if (state.assetKind === "model3d") {
+      return typeof M3D.build3dAiMetricsRequestPrompt === "function"
+        ? M3D.build3dAiMetricsRequestPrompt(state.model3dReport, getCurrentCharacterRole())
+        : M3D.AI_3D_METRICS_REQUEST_PROMPT;
+    }
+    if (state.assetKind === "image2d" && state.imageCanvas && typeof AQ.buildAiMetricsRequestPrompt === "function") {
+      var qm = state.qualityReport && state.qualityReport.measured ? state.qualityReport.measured : null;
+      var det = state.sheetDetectedGrid;
+      return AQ.buildAiMetricsRequestPrompt({
+        filename: state.filename || "sprite.png",
+        width: state.imageCanvas.width,
+        height: state.imageCanvas.height,
+        isTransparent: qm ? Boolean(qm.isTransparent) : true,
+        cols: state.sheetCols,
+        rows: state.sheetRows,
+        likelySheet: Boolean((det && det.likelySheet) || state.sheetCols > 1 || state.sheetRows > 1),
+        characterRole: getCurrentCharacterRole()
+      });
+    }
+    return AQ.AI_METRICS_REQUEST_PROMPT;
+  }
+
+  function render2dPreviewOnly() {
+    if (state.assetKind !== "image2d" || !el.canvas2d) return;
+    if (state.subtab === "sheet") {
+      var sheetCanvas = getSheetDisplayCanvas();
+      if (!sheetCanvas) return;
+      state.last2dPreviewRect = AP.renderPreviewStage(el.canvas2d, sheetCanvas, {
+        bgMode: state.bgMode,
+        customBgImage: state.customBgImage,
+        scalePercent: 100,
+        showBounds: false,
+        sheetGridOverlay: {
+          cols: state.sheetCols,
+          rows: state.sheetRows,
+          rowIndex: state.sheetRowIndex,
+          frameIndex: state.sheetFrameIndex
+        }
+      });
+      return;
+    }
+    if (!state.imageCanvas) return;
+    var parsed2d = state.aiParsed;
+    var qRep = state.qualityReport;
+    var cmp = state.aiComparison;
+    var useCell = Boolean(cmp && cmp.cellMeasured && !cmp.cellMeasured.empty);
+    var mRef = useCell ? cmp.cellMeasured : (qRep ? qRep.measured : null);
+    var showMeasuredOrAi = Boolean(state.overlayEnabled && qRep && ((parsed2d && parsed2d.ok) || state.subtab === "compare"));
+    var hasHuman = state.humanAnnotations.length > 0 || Boolean(state.draftBox);
+    var overlayData = (showMeasuredOrAi || hasHuman)
+      ? {
+          showMeasured: showMeasuredOrAi,
+          resolvedCell: showMeasuredOrAi && cmp && cmp.resolvedCell ? cmp.resolvedCell : null,
+          measuredBbox: mRef ? mRef.bbox : null,
+          measuredFootY: mRef ? mRef.footY : null,
+          measuredCenterX: mRef ? mRef.centerX : null,
+          aiMetrics: showMeasuredOrAi && parsed2d && parsed2d.ok ? parsed2d.metrics : null,
+          socketSnaps: showMeasuredOrAi && cmp && Array.isArray(cmp.socketSnaps) ? cmp.socketSnaps : [],
+          humanAnnotations: state.humanAnnotations,
+          jointLinks: AQ.HUMAN_JOINT_LINKS,
+          draftBox: state.draftBox,
+          assetW: state.imageCanvas.width,
+          assetH: state.imageCanvas.height
+        }
+      : null;
+    state.last2dPreviewRect = AP.renderPreviewStage(el.canvas2d, state.imageCanvas, {
+      bgMode: state.bgMode,
+      customBgImage: state.customBgImage,
+      scalePercent: 100,
+      showBounds: state.bgMode === "checker" && !state.customBgImage && !overlayData,
+      overlayData: overlayData
+    });
+  }
+
+  function prepareSheetMetadata(autoSwitchSubtab) {
+    var sheetSrc = state.sheetSourceCanvas || state.imageCanvas;
+    if (!sheetSrc || typeof AQ.detectSpriteSheetGrid !== "function") {
+      state.sheetDetectedGrid = null;
+      state.sheetIsOpaqueSolidBg = false;
+      state.sheetPreviewCleanCanvas = null;
+      return;
+    }
+    var w = sheetSrc.width;
+    var h = sheetSrc.height;
+    var sctx = sheetSrc.getContext("2d", { willReadFrequently: true });
+    var sData = sctx.getImageData(0, 0, w, h).data;
+    var est = AQ.detectSpriteSheetGrid(sData, w, h);
+    state.sheetDetectedGrid = est;
+    state.sheetIsOpaqueSolidBg = Boolean(est.isOpaqueSolidBg);
+
+    if (est.isOpaqueSolidBg) {
+      try {
+        var ff = AP.floodFillRemoveBackground(sData, w, h, {
+          enabled: true,
+          targetColor: est.bgColor || undefined,
+          tolerance: 28,
+          cleanEdge: true
+        });
+        var clean = document.createElement("canvas");
+        clean.width = w;
+        clean.height = h;
+        var cctx = clean.getContext("2d");
+        var outImg = cctx.createImageData(w, h);
+        outImg.data.set(ff.data);
+        cctx.putImageData(outImg, 0, 0);
+        state.sheetPreviewCleanCanvas = clean;
+      } catch (_err) {
+        state.sheetPreviewCleanCanvas = null;
+      }
+    } else {
+      state.sheetPreviewCleanCanvas = null;
+    }
+
+    if (est.likelySheet) {
+      state.sheetCols = est.cols;
+      state.sheetRows = est.rows;
+      state.sheetRowIndex = 0;
+      state.sheetFrameIndex = 0;
+      if (autoSwitchSubtab) {
+        state.subtab = "sheet";
+      }
+    }
+  }
+
   function drawSheetAnimFrame() {
     var canvas = el.animCanvas;
     if (!canvas) return;
@@ -328,7 +534,7 @@
       }
     }
 
-    var sheetSrc = state.sheetSourceCanvas || state.imageCanvas;
+    var sheetSrc = getSheetDisplayCanvas();
     var report = state.sheetReport;
     if (state.assetKind !== "image2d" || !sheetSrc || !report || report.cellW <= 0 || report.cellH <= 0) {
       if (el.animFrameLabel) el.animFrameLabel.textContent = "0 / 0";
@@ -382,6 +588,9 @@
       ctx.restore();
     }
     if (el.animFrameLabel) el.animFrameLabel.textContent = (idx + 1) + " / " + cols;
+    if (state.subtab === "sheet") {
+      render2dPreviewOnly();
+    }
   }
 
   function startAnimLoopIfNeeded() {
@@ -453,9 +662,21 @@
     [
       [el.cols2, 2], [el.cols4, 4], [el.cols6, 6], [el.cols8, 8]
     ].forEach(function (p) { setToggleBtn(p[0], state.sheetCols === p[1]); });
+    if (el.colsInput && document.activeElement !== el.colsInput) {
+      el.colsInput.value = String(state.sheetCols);
+    }
     [
-      [el.rows1, 1], [el.rows2, 2], [el.rows3, 3], [el.rows4, 4]
+      [el.rows1, 1], [el.rows2, 2], [el.rows3, 3], [el.rows4, 4], [el.rows5, 5], [el.rows6, 6]
     ].forEach(function (p) { setToggleBtn(p[0], state.sheetRows === p[1]); });
+    if (el.rowsInput && document.activeElement !== el.rowsInput) {
+      el.rowsInput.value = String(state.sheetRows);
+    }
+    if (el.animStripBgWrap) {
+      el.animStripBgWrap.hidden = !state.sheetIsOpaqueSolidBg;
+    }
+    if (el.animStripBg) {
+      el.animStripBg.checked = Boolean(state.sheetStripBgPreview);
+    }
     [
       [el.fps6, 6], [el.fps8, 8], [el.fps10, 10], [el.fps12, 12]
     ].forEach(function (p) { setToggleBtn(p[0], state.sheetFps === p[1]); });
@@ -512,7 +733,7 @@
     });
   }
 
-  function renderComparisonSection(parsedAi, cmp, fixPromptBuilder) {
+  function renderComparisonSection(parsedAi, cmp) {
     if (!state.aiRawText.trim()) {
       if (el.parseStatus) el.parseStatus.hidden = true;
       if (el.compareResult) el.compareResult.hidden = true;
@@ -567,12 +788,147 @@
         el.diffTbody.appendChild(tr);
       });
     }
+  }
+
+  function renderHumanSection() {
+    var hasAsset = state.assetKind !== "none";
+    if (el.humanBox) el.humanBox.hidden = !hasAsset;
+    if (!hasAsset) {
+      if (el.annotHint) el.annotHint.hidden = true;
+      if (el.canvas2d) el.canvas2d.classList.remove("is-annotating", "is-annotating-joint");
+      return;
+    }
+
+    var is2d = state.assetKind === "image2d";
+    if (el.annotSection) el.annotSection.hidden = !is2d;
+
     setToggleBtn(el.humanPass, state.humanVerdict === "pass");
     setToggleBtn(el.humanMismatch, state.humanVerdict === "mismatch");
-    var showFix = cmp.summary.mismatchCount > 0 || cmp.summary.closeCount > 0 || state.humanVerdict === "mismatch";
+
+    if (is2d) {
+      setToggleBtn(el.annotOff, state.annotTool === "off");
+      setToggleBtn(el.annotJoint, state.annotTool === "joint");
+      setToggleBtn(el.annotPoint, state.annotTool === "point");
+      setToggleBtn(el.annotBox, state.annotTool === "box");
+      if (el.jointPicker) el.jointPicker.hidden = state.annotTool !== "joint";
+      if (el.partPicker) el.partPicker.hidden = state.annotTool !== "point" && state.annotTool !== "box";
+
+      (AQ.HUMAN_JOINT_PRESETS || []).forEach(function (jp) {
+        var btn = document.getElementById("qa-joint-" + jp.id);
+        setToggleBtn(btn, state.annotJointId === jp.id);
+      });
+      (AQ.HUMAN_PART_PRESETS || []).forEach(function (pp) {
+        var btn = document.getElementById("qa-part-" + pp.id);
+        setToggleBtn(btn, state.annotPartId === pp.id);
+      });
+
+      var isAnnotOn = state.annotTool !== "off" && state.subtab !== "sheet";
+      if (el.canvas2d) {
+        el.canvas2d.classList.toggle("is-annotating", isAnnotOn);
+        el.canvas2d.classList.toggle("is-annotating-joint", isAnnotOn && state.annotTool === "joint");
+      }
+      if (el.annotHint) {
+        if (!isAnnotOn) {
+          el.annotHint.hidden = true;
+        } else if (state.annotTool === "joint") {
+          var jPreset = getJointPresetById(state.annotJointId);
+          el.annotHint.hidden = false;
+          el.annotHint.textContent = "관절 찍기 모드: '" + jPreset.label + "' 위치를 클릭하거나 이미 찍힌 점을 드래그해 옮기세요.";
+        } else if (state.annotTool === "point") {
+          el.annotHint.hidden = false;
+          el.annotHint.textContent = "부위 점 모드: '" + getActivePartLabel() + "' 위치를 클릭하거나 기존 점을 드래그해 옮기세요.";
+        } else {
+          el.annotHint.hidden = false;
+          el.annotHint.textContent = "부위 박스 모드: 캔버스 위를 드래그해 '" + getActivePartLabel() + "' 영역 박스를 그리세요.";
+        }
+      }
+
+      var hasMarks = state.humanAnnotations.length > 0;
+      if (el.annotSaveImg) el.annotSaveImg.hidden = !hasMarks;
+      if (el.annotClear) el.annotClear.hidden = !hasMarks;
+      if (el.annotList) {
+        el.annotList.hidden = !hasMarks;
+        clearNode(el.annotList);
+        state.humanAnnotations.forEach(function (item) {
+          var li = document.createElement("li");
+          li.className = "qa-annot-item";
+
+          var tag = document.createElement("span");
+          tag.className = "qa-annot-tag " + (item.kind === "joint" ? "is-joint" : "is-part");
+          tag.textContent = item.kind === "joint" ? "관절" : item.kind === "box" ? "박스" : "점";
+          li.appendChild(tag);
+
+          var name = document.createElement("span");
+          name.className = "qa-annot-name";
+          name.textContent = item.label;
+          li.appendChild(name);
+
+          var coords = document.createElement("span");
+          coords.className = "qa-annot-coords";
+          coords.textContent = item.kind === "box"
+            ? "(" + item.x + ", " + item.y + ") " + item.w + "×" + item.h + "px"
+            : "(" + item.x + ", " + item.y + ")px · norm(" + item.nx + ", " + item.ny + ")";
+          li.appendChild(coords);
+
+          var delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "qa-annot-del";
+          delBtn.setAttribute("aria-label", item.label + " 표기 삭제");
+          delBtn.textContent = "×";
+          delBtn.addEventListener("click", function () {
+            state.humanAnnotations = state.humanAnnotations.filter(function (a) { return a.id !== item.id; });
+            renderHumanSection();
+            render2dPreviewOnly();
+          });
+          li.appendChild(delBtn);
+
+          el.annotList.appendChild(li);
+        });
+      }
+    } else {
+      if (el.annotHint) el.annotHint.hidden = true;
+      if (el.canvas2d) el.canvas2d.classList.remove("is-annotating", "is-annotating-joint");
+    }
+
+    var cmp = state.aiComparison;
+    var hasDiff = Boolean(cmp && (cmp.summary.mismatchCount > 0 || cmp.summary.closeCount > 0));
+    var hasHumanInput = state.humanVerdict === "mismatch" || (is2d && state.humanAnnotations.length > 0) || Boolean(state.humanNote.trim());
+    var showFix = hasDiff || hasHumanInput;
     if (el.fixBox) el.fixBox.hidden = !showFix;
+    if (el.copyFixBtn) {
+      el.copyFixBtn.textContent = cmp ? "AI 불일치 수정 지시문 복사" : "표기 전달 지시문 복사";
+    }
     if (showFix && el.fixOutput) {
-      el.fixOutput.value = fixPromptBuilder(cmp);
+      if (is2d && state.imageCanvas) {
+        var detGrid = state.sheetDetectedGrid;
+        var qm = state.qualityReport && state.qualityReport.measured ? state.qualityReport.measured : null;
+        var lockCtx = {
+          isTransparent: qm ? Boolean(qm.isTransparent) : true,
+          cols: state.sheetCols,
+          rows: state.sheetRows,
+          likelySheet: Boolean((detGrid && detGrid.likelySheet) || state.sheetCols > 1 || state.sheetRows > 1),
+          coordSpace: state.aiParsed && state.aiParsed.ok && state.aiParsed.metrics.coordSpace
+            ? state.aiParsed.metrics.coordSpace
+            : (cmp && cmp.resolvedCell ? "cell" : "sheet"),
+          characterRole: getCurrentCharacterRole()
+        };
+        el.fixOutput.value = AQ.buildDiscrepancyFixPrompt(
+          cmp,
+          state.humanVerdict,
+          state.humanNote,
+          state.filename || "sprite.png",
+          state.humanAnnotations,
+          { width: state.imageCanvas.width, height: state.imageCanvas.height },
+          lockCtx
+        );
+      } else if (state.model3dParsed) {
+        el.fixOutput.value = M3D.build3dDiscrepancyFixPrompt(
+          cmp,
+          state.humanVerdict,
+          state.humanNote,
+          state.model3dParsed.filename
+        );
+      }
     }
   }
 
@@ -593,9 +949,11 @@
       if (el.checkList) el.checkList.hidden = true;
       if (el.details3d) el.details3d.hidden = true;
       if (el.sheetBadge) el.sheetBadge.hidden = true;
+      if (el.gridMismatchBanner) el.gridMismatchBanner.hidden = true;
       if (el.compareBadge) el.compareBadge.hidden = true;
       if (el.compareResult) el.compareResult.hidden = true;
       if (el.aiApplyGridBtn) el.aiApplyGridBtn.hidden = true;
+      renderHumanSection();
       stopAnimLoop();
       return;
     }
@@ -632,10 +990,15 @@
       }
       if (el.checkList) { el.checkList.hidden = false; renderCheckList(el.checkList, qRep.checks); }
 
-      // Sheet check on bg-removed source
+      // Sheet check on uncropped bg-removed source (or raw solid-bg sheet via color mask)
       var sheetSrc = state.sheetSourceCanvas || state.imageCanvas;
-      var hint = AQ.suggestSheetGrid(sheetSrc.width, sheetSrc.height);
-      if (el.sheetBadge) el.sheetBadge.hidden = !hint.likelySheet;
+      var hint = state.sheetDetectedGrid || AQ.suggestSheetGrid(sheetSrc.width, sheetSrc.height);
+      if (el.sheetBadge) {
+        el.sheetBadge.hidden = !hint.likelySheet;
+        if (hint.likelySheet) {
+          el.sheetBadge.textContent = "시트 " + (hint.cols || state.sheetCols) + "×" + (hint.rows || state.sheetRows);
+        }
+      }
       var sctx = sheetSrc.getContext("2d", { willReadFrequently: true });
       var sData = sctx.getImageData(0, 0, sheetSrc.width, sheetSrc.height).data;
       state.sheetReport = AQ.analyzeSpriteSheet(sData, sheetSrc.width, sheetSrc.height, {
@@ -643,9 +1006,31 @@
         rows: state.sheetRows,
         rowIndex: state.sheetRowIndex
       });
+      state.sheetReport.likelySheet = Boolean(hint && hint.likelySheet);
+      state.sheetReport.detectedCols = hint && hint.cols ? hint.cols : state.sheetCols;
+      state.sheetReport.detectedRows = hint && hint.rows ? hint.rows : state.sheetRows;
       if (el.sheetMetrics) renderCheckList(el.sheetMetrics, state.sheetReport.checks);
 
-      var parsed2d = AQ.parseAiMetricsText(state.aiRawText, state.imageCanvas.width, state.imageCanvas.height);
+      if (el.gridMismatchBanner) {
+        var gridMismatch = Boolean(
+          hint && hint.likelySheet && (state.sheetCols !== hint.cols || state.sheetRows !== hint.rows)
+        );
+        el.gridMismatchBanner.hidden = !gridMismatch;
+        if (gridMismatch) {
+          if (el.gridMismatchText) {
+            el.gridMismatchText.textContent =
+              "실제 시트 격자 " + hint.cols + "열 × " + hint.rows + "행 감지됨 (현재 설정: " + state.sheetCols + "열 × " + state.sheetRows + "행)";
+          }
+          if (el.gridSyncBtn) {
+            el.gridSyncBtn.textContent = hint.cols + "×" + hint.rows + " 자동 맞춤";
+          }
+        }
+      }
+
+      var parsed2d = AQ.parseAiMetricsText(state.aiRawText, state.imageCanvas.width, state.imageCanvas.height, {
+        cols: state.sheetCols,
+        rows: state.sheetRows
+      });
       state.aiParsed = parsed2d;
       if (el.aiApplyGridBtn) {
         el.aiApplyGridBtn.hidden = !(parsed2d.ok && parsed2d.metrics.cols && parsed2d.metrics.cols >= 2);
@@ -653,30 +1038,9 @@
       var cmp2d = parsed2d.ok
         ? AQ.compareAiMetricsWithAsset(parsed2d, qRep, imgData, state.imageCanvas.width, state.imageCanvas.height, state.sheetReport)
         : null;
-      renderComparisonSection(parsed2d, cmp2d, function (c) {
-        return AQ.buildDiscrepancyFixPrompt(c, state.humanVerdict, state.humanNote, state.filename || "sprite.png");
-      });
-
-      var showOv = state.overlayEnabled && ((parsed2d.ok) || state.subtab === "compare");
-      var overlayData = showOv
-        ? {
-            showMeasured: true,
-            measuredBbox: qRep.measured.bbox,
-            measuredFootY: qRep.measured.footY,
-            measuredCenterX: qRep.measured.centerX,
-            aiMetrics: parsed2d.ok ? parsed2d.metrics : null,
-            assetW: state.imageCanvas.width,
-            assetH: state.imageCanvas.height
-          }
-        : null;
-      AP.renderPreviewStage(el.canvas2d, state.imageCanvas, {
-        bgMode: state.bgMode,
-        customBgImage: state.customBgImage,
-        scalePercent: 100,
-        showBounds: state.bgMode === "checker" && !state.customBgImage && !overlayData,
-        overlayData: overlayData
-      });
-
+      renderComparisonSection(parsed2d, cmp2d);
+      renderHumanSection();
+      render2dPreviewOnly();
       drawSheetAnimFrame();
       startAnimLoopIfNeeded();
       return;
@@ -696,6 +1060,7 @@
       if (el.overallBadge) { el.overallBadge.className = "qa-badge is-" + rep3d.overall.status; el.overallBadge.textContent = rep3d.overall.label; }
       if (el.qaEmpty) el.qaEmpty.hidden = true;
       if (el.sheetBadge) el.sheetBadge.hidden = true;
+      if (el.gridMismatchBanner) el.gridMismatchBanner.hidden = true;
       if (el.aiApplyGridBtn) el.aiApplyGridBtn.hidden = true;
 
       var b = mp.bbox3d;
@@ -714,9 +1079,8 @@
       var parsed3d = M3D.parseAi3dMetricsText(state.aiRawText);
       state.aiParsed = parsed3d;
       var cmp3d = parsed3d.ok ? M3D.compareAiMetricsWithModel3d(parsed3d, rep3d) : null;
-      renderComparisonSection(parsed3d, cmp3d, function (c) {
-        return M3D.build3dDiscrepancyFixPrompt(c, state.humanVerdict, state.humanNote, mp.filename);
-      });
+      renderComparisonSection(parsed3d, cmp3d);
+      renderHumanSection();
 
       M3D.renderModel3dCanvas(el.canvas3d, mp, {
         yawRad: state.yawRad,
@@ -756,6 +1120,8 @@
     state.customBgAvgRgb = payload.customBgAvgRgb || null;
     state.sheetFrameIndex = 0;
     state.humanVerdict = null;
+    resetHumanAnnotations();
+    prepareSheetMetadata(false);
     setStatus("에셋 가공 결과(" + state.filename + ", " + state.imageCanvas.width + "×" + state.imageCanvas.height + "px)를 진단으로 불러왔어요.", "ok");
     renderAll();
     return true;
@@ -784,7 +1150,12 @@
           state.trimEnabled = false;
           state.sheetFrameIndex = 0;
           state.humanVerdict = null;
-          setStatus("2D 에셋(" + state.filename + ", " + w + "×" + h + "px)을 불러왔어요.", "ok");
+          resetHumanAnnotations();
+          prepareSheetMetadata(true);
+          var detMsg = state.sheetDetectedGrid && state.sheetDetectedGrid.likelySheet
+            ? " (" + state.sheetDetectedGrid.cols + "열×" + state.sheetDetectedGrid.rows + "행 시트 자동 감지)"
+            : "";
+          setStatus("2D 에셋(" + state.filename + ", " + w + "×" + h + "px)을 불러왔어요." + detMsg, "ok");
           renderAll();
         };
         img.onerror = function () {
@@ -826,6 +1197,7 @@
       state.pitchRad = 0.28;
       state.viewPreset = "iso";
       state.humanVerdict = null;
+      resetHumanAnnotations();
       if (state.subtab === "sheet") state.subtab = "auto";
       setStatus("3D 모델(" + parsed.filename + " · " + parsed.triangleCount.toLocaleString() + " tris)을 불러왔어요.", "ok");
       renderAll();
@@ -1024,17 +1396,69 @@
     });
 
     // AI compare helpers
+    if (el.gridSyncBtn) {
+      el.gridSyncBtn.addEventListener("click", function () {
+        var det = state.sheetDetectedGrid;
+        if (!det || !det.likelySheet) return;
+        state.sheetCols = det.cols;
+        state.sheetRows = det.rows;
+        state.sheetRowIndex = 0;
+        state.sheetFrameIndex = 0;
+        renderAll();
+      });
+    }
+    if (el.saveOverlayBtn) {
+      el.saveOverlayBtn.addEventListener("click", function () {
+        if (!el.canvas2d || state.assetKind !== "image2d") return;
+        render2dPreviewOnly();
+        var baseName = (state.filename || "asset").replace(/\.[^.]+$/, "");
+        var outName = "overlay_" + baseName + ".png";
+        AP.canvasToPngBlob(el.canvas2d).then(
+          function (blob) {
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement("a");
+            a.href = url;
+            a.download = outName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+            setFeedbackEl(el.saveOverlayFb, outName + " 저장을 시작했어요.", "ok");
+          },
+          function () {
+            setFeedbackEl(el.saveOverlayFb, "오버레이 이미지 저장 중 오류가 발생했어요.", "error");
+          }
+        );
+      });
+    }
     if (el.aiReqCopyBtn) {
       el.aiReqCopyBtn.addEventListener("click", function () {
-        var tmpl = state.assetKind === "model3d" ? M3D.AI_3D_METRICS_REQUEST_PROMPT : AQ.AI_METRICS_REQUEST_PROMPT;
-        copyTextWithFallback(tmpl, el.aiHelperFb, "수치 요청 양식을 복사했어요.", el.aiInput);
+        var tmpl = buildCurrentAiRequestPrompt();
+        copyTextWithFallback(tmpl, el.aiHelperFb, "의도 잠금 수치 요청을 복사했어요.", el.aiInput);
       });
     }
     if (el.aiSampleBtn) {
       el.aiSampleBtn.addEventListener("click", function () {
-        var sample = state.assetKind === "model3d"
-          ? M3D.buildSampleAi3dMetricsJson(state.model3dReport)
-          : AQ.buildSampleAiMetricsJson(state.qualityReport ? state.qualityReport.measured : null, { cols: state.sheetCols });
+        var sample;
+        if (state.assetKind === "model3d") {
+          sample = M3D.buildSampleAi3dMetricsJson(state.model3dReport);
+        } else {
+          var sImgData = null;
+          if (state.imageCanvas) {
+            try {
+              sImgData = state.imageCanvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, state.imageCanvas.width, state.imageCanvas.height).data;
+            } catch (_e) { sImgData = null; }
+          }
+          sample = AQ.buildSampleAiMetricsJson(
+            state.qualityReport ? state.qualityReport.measured : null,
+            {
+              cols: state.sheetCols,
+              rows: state.sheetRows,
+              likelySheet: Boolean(state.sheetDetectedGrid && state.sheetDetectedGrid.likelySheet)
+            },
+            sImgData
+          );
+        }
         state.aiRawText = sample;
         if (el.aiInput) el.aiInput.value = sample;
         setFeedbackEl(el.aiHelperFb, "실측 기준 예시 수치를 넣었어요. AI 값으로 바꿔 대조해 보세요.", "ok");
@@ -1073,15 +1497,112 @@
         renderAll();
       });
     }
-    if (el.humanPass) el.humanPass.addEventListener("click", function () { state.humanVerdict = state.humanVerdict === "pass" ? null : "pass"; renderAll(); });
-    if (el.humanMismatch) el.humanMismatch.addEventListener("click", function () { state.humanVerdict = state.humanVerdict === "mismatch" ? null : "mismatch"; renderAll(); });
-    if (el.humanNote) el.humanNote.addEventListener("input", function () { state.humanNote = el.humanNote.value; renderAll(); });
+    if (el.humanPass) el.humanPass.addEventListener("click", function () { state.humanVerdict = state.humanVerdict === "pass" ? null : "pass"; renderHumanSection(); });
+    if (el.humanMismatch) el.humanMismatch.addEventListener("click", function () { state.humanVerdict = state.humanVerdict === "mismatch" ? null : "mismatch"; renderHumanSection(); });
+    if (el.humanNote) el.humanNote.addEventListener("input", function () { state.humanNote = el.humanNote.value; renderHumanSection(); });
     if (el.copyFixBtn) {
       el.copyFixBtn.addEventListener("click", function () {
         if (!el.fixOutput || !el.fixOutput.value) return;
         copyTextWithFallback(el.fixOutput.value, el.fixFb, "수정 지시문을 복사했어요.", el.fixOutput);
       });
     }
+
+    // 2D Human Annotation tool & preset controls
+    function setAnnotTool(tool) {
+      state.annotTool = tool;
+      state.draftBox = null;
+      state.draggingAnnotId = null;
+      if (tool !== "off" && state.assetKind === "image2d" && state.subtab === "sheet") {
+        state.subtab = "compare";
+        stopAnimLoop();
+        updateSubtabsUI();
+      }
+      setFeedbackEl(el.annotFb, "", "");
+      renderHumanSection();
+      render2dPreviewOnly();
+    }
+    if (el.annotOff) el.annotOff.addEventListener("click", function () { setAnnotTool("off"); });
+    if (el.annotJoint) el.annotJoint.addEventListener("click", function () { setAnnotTool("joint"); });
+    if (el.annotPoint) el.annotPoint.addEventListener("click", function () { setAnnotTool("point"); });
+    if (el.annotBox) el.annotBox.addEventListener("click", function () { setAnnotTool("box"); });
+
+    if (el.jointTemplateBtn) {
+      el.jointTemplateBtn.addEventListener("click", function () {
+        if (state.assetKind !== "image2d" || !state.imageCanvas) return;
+        var nonJoints = state.humanAnnotations.filter(function (a) { return a.kind !== "joint"; });
+        var bbox = state.qualityReport && state.qualityReport.measured ? state.qualityReport.measured.bbox : null;
+        var tmpl = AQ.buildStandardJointTemplate(bbox, state.imageCanvas.width, state.imageCanvas.height);
+        tmpl.forEach(function (j) { j.id = state.nextAnnotId++; });
+        state.humanAnnotations = nonJoints.concat(tmpl);
+        state.annotTool = "joint";
+        setFeedbackEl(el.annotFb, "표준 관절 14개를 배치했어요. 각 점을 드래그해 미세 조정하세요.", "ok");
+        renderHumanSection();
+        render2dPreviewOnly();
+      });
+    }
+
+    (AQ.HUMAN_JOINT_PRESETS || []).forEach(function (jp) {
+      var btn = document.getElementById("qa-joint-" + jp.id);
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        state.annotJointId = jp.id;
+        renderHumanSection();
+      });
+    });
+
+    (AQ.HUMAN_PART_PRESETS || []).forEach(function (pp) {
+      var btn = document.getElementById("qa-part-" + pp.id);
+      if (!btn) return;
+      btn.addEventListener("click", function () {
+        state.annotPartId = pp.id;
+        renderHumanSection();
+      });
+    });
+
+    if (el.partCustom) {
+      el.partCustom.addEventListener("input", function () {
+        state.annotCustomLabel = el.partCustom.value;
+        renderHumanSection();
+      });
+    }
+
+    if (el.annotClear) {
+      el.annotClear.addEventListener("click", function () {
+        state.humanAnnotations = [];
+        state.draftBox = null;
+        state.draggingAnnotId = null;
+        setFeedbackEl(el.annotFb, "표기를 모두 지웠어요.", "ok");
+        renderHumanSection();
+        render2dPreviewOnly();
+      });
+    }
+
+    if (el.annotSaveImg) {
+      el.annotSaveImg.addEventListener("click", function () {
+        if (!el.canvas2d || state.assetKind !== "image2d") return;
+        render2dPreviewOnly();
+        var baseName = (state.filename || "asset").replace(/\.[^.]+$/, "");
+        var outName = "annotated_" + baseName + ".png";
+        AP.canvasToPngBlob(el.canvas2d).then(
+          function (blob) {
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement("a");
+            a.href = url;
+            a.download = outName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+            setFeedbackEl(el.annotFb, outName + " 저장을 시작했어요.", "ok");
+          },
+          function () {
+            setFeedbackEl(el.annotFb, "표기 이미지 저장 중 오류가 발생했어요.", "error");
+          }
+        );
+      });
+    }
+
+    bind2dAnnotationEvents();
 
     // 2D sheet controls
     [
@@ -1094,7 +1615,10 @@
       el.colsAuto.addEventListener("click", function () {
         var sheetSrc = state.sheetSourceCanvas || state.imageCanvas;
         if (!sheetSrc) return;
-        var est = AQ.suggestSheetGrid(sheetSrc.width, sheetSrc.height);
+        var sctx = sheetSrc.getContext("2d", { willReadFrequently: true });
+        var sData = sctx.getImageData(0, 0, sheetSrc.width, sheetSrc.height).data;
+        var est = AQ.detectSpriteSheetGrid(sData, sheetSrc.width, sheetSrc.height);
+        state.sheetDetectedGrid = est;
         state.sheetCols = est.cols;
         state.sheetRows = est.rows;
         state.sheetRowIndex = 0;
@@ -1102,12 +1626,40 @@
         renderAll();
       });
     }
+    if (el.colsInput) {
+      el.colsInput.addEventListener("input", function () {
+        var v = parseInt(el.colsInput.value, 10);
+        if (Number.isFinite(v) && v >= 2 && v <= 16) {
+          state.sheetCols = v;
+          state.sheetFrameIndex = 0;
+          renderAll();
+        }
+      });
+    }
     [
-      [el.rows1, 1], [el.rows2, 2], [el.rows3, 3], [el.rows4, 4]
+      [el.rows1, 1], [el.rows2, 2], [el.rows3, 3], [el.rows4, 4], [el.rows5, 5], [el.rows6, 6]
     ].forEach(function (pair) {
       if (!pair[0]) return;
-      pair[0].addEventListener("click", function () { state.sheetRows = pair[1]; state.sheetRowIndex = 0; renderAll(); });
+      pair[0].addEventListener("click", function () { state.sheetRows = pair[1]; state.sheetRowIndex = 0; state.sheetFrameIndex = 0; renderAll(); });
     });
+    if (el.rowsInput) {
+      el.rowsInput.addEventListener("input", function () {
+        var v = parseInt(el.rowsInput.value, 10);
+        if (Number.isFinite(v) && v >= 1 && v <= 12) {
+          state.sheetRows = v;
+          state.sheetRowIndex = 0;
+          state.sheetFrameIndex = 0;
+          renderAll();
+        }
+      });
+    }
+    if (el.animStripBg) {
+      el.animStripBg.addEventListener("change", function () {
+        state.sheetStripBgPreview = Boolean(el.animStripBg.checked);
+        drawSheetAnimFrame();
+        render2dPreviewOnly();
+      });
+    }
     if (el.rowSelect) el.rowSelect.addEventListener("change", function () { state.sheetRowIndex = Number(el.rowSelect.value) || 0; state.sheetFrameIndex = 0; renderAll(); });
     [
       [el.fps6, 6], [el.fps8, 8], [el.fps10, 10], [el.fps12, 12]
@@ -1142,6 +1694,185 @@
     bind3dTurntable();
   }
 
+  function bind2dAnnotationEvents() {
+    var c = el.canvas2d;
+    if (!c) return;
+    var boxStart = null;
+
+    function toCanvasXY(ev) {
+      var rect = c.getBoundingClientRect();
+      var rw = rect.width || c.width;
+      var rh = rect.height || c.height;
+      return {
+        x: (ev.clientX - rect.left) * (c.width / rw),
+        y: (ev.clientY - rect.top) * (c.height / rh)
+      };
+    }
+
+    function findHitDot(cx, cy) {
+      var pr = state.last2dPreviewRect;
+      if (!pr || !pr.drawW || !pr.drawH || !state.imageCanvas) return null;
+      var aw = state.imageCanvas.width;
+      var ah = state.imageCanvas.height;
+      var best = null;
+      var bestDist = 14;
+      for (var i = state.humanAnnotations.length - 1; i >= 0; i--) {
+        var item = state.humanAnnotations[i];
+        if (!item || item.kind !== state.annotTool) continue;
+        var sx = pr.dx + (item.x / aw) * pr.drawW;
+        var sy = pr.dy + (item.y / ah) * pr.drawH;
+        var d = Math.hypot(cx - sx, cy - sy);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = item;
+        }
+      }
+      return best;
+    }
+
+    c.addEventListener("pointerdown", function (ev) {
+      if (state.assetKind !== "image2d" || state.annotTool === "off" || state.subtab === "sheet" || !state.imageCanvas) return;
+      var pt = toCanvasXY(ev);
+      var pr = state.last2dPreviewRect;
+      var aw = state.imageCanvas.width;
+      var ah = state.imageCanvas.height;
+
+      if (state.annotTool === "joint" || state.annotTool === "point") {
+        var hit = findHitDot(pt.x, pt.y);
+        if (hit) {
+          state.draggingAnnotId = hit.id;
+          if (c.setPointerCapture) {
+            try { c.setPointerCapture(ev.pointerId); } catch (_e) { /* ignore */ }
+          }
+          return;
+        }
+        var mapped = AQ.mapStagePointToAsset(pt.x, pt.y, pr, aw, ah);
+        if (!mapped) return;
+
+        if (state.annotTool === "joint") {
+          var jp = getJointPresetById(state.annotJointId);
+          var existingIdx = -1;
+          for (var i = 0; i < state.humanAnnotations.length; i++) {
+            if (state.humanAnnotations[i].kind === "joint" && state.humanAnnotations[i].jointId === jp.id) {
+              existingIdx = i;
+              break;
+            }
+          }
+          if (existingIdx !== -1) {
+            state.humanAnnotations[existingIdx].x = mapped.x;
+            state.humanAnnotations[existingIdx].y = mapped.y;
+            state.humanAnnotations[existingIdx].nx = mapped.nx;
+            state.humanAnnotations[existingIdx].ny = mapped.ny;
+          } else {
+            state.humanAnnotations.push({
+              id: state.nextAnnotId++,
+              kind: "joint",
+              jointId: jp.id,
+              label: jp.label,
+              x: mapped.x,
+              y: mapped.y,
+              nx: mapped.nx,
+              ny: mapped.ny
+            });
+          }
+          // Auto-advance to next unplaced joint
+          var placed = {};
+          state.humanAnnotations.forEach(function (a) { if (a.kind === "joint") placed[a.jointId] = true; });
+          var presets = AQ.HUMAN_JOINT_PRESETS || [];
+          for (var pi = 0; pi < presets.length; pi++) {
+            if (!placed[presets[pi].id]) { state.annotJointId = presets[pi].id; break; }
+          }
+        } else {
+          state.humanAnnotations.push({
+            id: state.nextAnnotId++,
+            kind: "point",
+            partId: state.annotPartId,
+            label: getActivePartLabel(),
+            x: mapped.x,
+            y: mapped.y,
+            nx: mapped.nx,
+            ny: mapped.ny
+          });
+        }
+        setFeedbackEl(el.annotFb, "", "");
+        renderHumanSection();
+        render2dPreviewOnly();
+        return;
+      }
+
+      if (state.annotTool === "box") {
+        boxStart = pt;
+        state.draftBox = null;
+        if (c.setPointerCapture) {
+          try { c.setPointerCapture(ev.pointerId); } catch (_e2) { /* ignore */ }
+        }
+      }
+    });
+
+    c.addEventListener("pointermove", function (ev) {
+      if (state.assetKind !== "image2d" || !state.imageCanvas) return;
+      var pt = toCanvasXY(ev);
+      var pr = state.last2dPreviewRect;
+      var aw = state.imageCanvas.width;
+      var ah = state.imageCanvas.height;
+
+      if (state.draggingAnnotId !== null) {
+        var mapped = AQ.mapStagePointToAsset(pt.x, pt.y, pr, aw, ah);
+        if (!mapped) return;
+        for (var i = 0; i < state.humanAnnotations.length; i++) {
+          if (state.humanAnnotations[i].id === state.draggingAnnotId) {
+            state.humanAnnotations[i].x = mapped.x;
+            state.humanAnnotations[i].y = mapped.y;
+            state.humanAnnotations[i].nx = mapped.nx;
+            state.humanAnnotations[i].ny = mapped.ny;
+            break;
+          }
+        }
+        renderHumanSection();
+        render2dPreviewOnly();
+        return;
+      }
+
+      if (boxStart && state.annotTool === "box") {
+        var b = AQ.mapStageBoxToAsset(boxStart.x, boxStart.y, pt.x, pt.y, pr, aw, ah);
+        state.draftBox = b ? Object.assign({ label: getActivePartLabel() }, b) : null;
+        render2dPreviewOnly();
+      }
+    });
+
+    ["pointerup", "pointercancel"].forEach(function (name) {
+      c.addEventListener(name, function () {
+        if (state.draggingAnnotId !== null) {
+          state.draggingAnnotId = null;
+          return;
+        }
+        if (boxStart) {
+          if (state.draftBox) {
+            state.humanAnnotations.push({
+              id: state.nextAnnotId++,
+              kind: "box",
+              partId: state.annotPartId,
+              label: state.draftBox.label || getActivePartLabel(),
+              x: state.draftBox.x,
+              y: state.draftBox.y,
+              w: state.draftBox.w,
+              h: state.draftBox.h,
+              nx: state.draftBox.nx,
+              ny: state.draftBox.ny,
+              nw: state.draftBox.nw,
+              nh: state.draftBox.nh
+            });
+            setFeedbackEl(el.annotFb, "", "");
+          }
+          boxStart = null;
+          state.draftBox = null;
+          renderHumanSection();
+          render2dPreviewOnly();
+        }
+      });
+    });
+  }
+
   window.CPT.tabs = {
     switchTab: switchTab,
     getActiveTab: function () { return state.activeTab; }
@@ -1157,6 +1888,13 @@
     getModel3dReport: function () { return state.model3dReport; },
     getAiComparison: function () { return state.aiComparison; },
     getSheetReport: function () { return state.sheetReport; },
+    getHumanAnnotations: function () { return state.humanAnnotations.slice(); },
+    buildCurrentAiRequestPrompt: buildCurrentAiRequestPrompt,
+    exportAnnotatedPngBlob: function () {
+      if (!el.canvas2d || state.assetKind !== "image2d") return Promise.reject(new Error("2D 이미지가 없습니다."));
+      render2dPreviewOnly();
+      return AP.canvasToPngBlob(el.canvas2d);
+    },
     getSheetState: function () {
       return {
         cols: state.sheetCols,

@@ -206,6 +206,19 @@ def main():
         # Grounded 1.8m glTF 2.0 binary (.glb) fixture for v0.6 3D diagnostics
         hero_glb = tmp / "hero_lowpoly.glb"
         hero_glb.write_bytes(make_glb_bytes())
+        # Synthetic opaque solid-gray 5x8 sprite sheet (400x250, 50x50 cells) for v0.6.2 tests
+        sheet_5x8_png = tmp / "sheet_5x8_opaque.png"
+        sheet_5x8_png.write_bytes(
+            make_png_bytes(
+                400,
+                250,
+                lambda x, y: (
+                    (52, 58, 66, 255)
+                    if (12 <= (x % 50) <= 37 and 6 <= (y % 50) <= 45)
+                    else (230, 231, 235, 255)
+                ),
+            )
+        )
 
         # Extract ZIP to a folder with Korean characters and spaces (build temp ZIP if missing)
         effective_zip = ZIP_PATH
@@ -833,6 +846,98 @@ def main():
 
             # 2) AI metric paste & comparison + overlay + human mismatch fix prompt
             page.click("#qa-tab-compare")
+
+            # 2a) v0.6.3 Interactive human visual annotation (BEFORE pasting any AI JSON!)
+            human_box_before_ai = page.is_visible("#qa-human-box")
+            page.click("#qa-annot-joint")
+            page.click("#qa-joint-template-btn")
+            page.wait_for_timeout(120)
+            after_tmpl = page.evaluate("() => window.CPT.diagnostics.getHumanAnnotations()")
+            # Drag the 'head' joint slightly right/down on #diag-2d-canvas
+            head_before = next(a for a in after_tmpl if a["kind"] == "joint" and a["jointId"] == "head")
+            canvas_box = page.locator("#diag-2d-canvas").bounding_box()
+            hx = canvas_box["x"] + (head_before["nx"] * (canvas_box["width"] - 32) + 16)
+            hy = canvas_box["y"] + (head_before["ny"] * (canvas_box["height"] - 32) + 16)
+            page.mouse.move(hx, hy)
+            page.mouse.down()
+            page.mouse.move(hx + 24, hy + 18, steps=4)
+            page.mouse.up()
+            page.wait_for_timeout(100)
+            after_drag = page.evaluate("() => window.CPT.diagnostics.getHumanAnnotations()")
+            head_after = next(a for a in after_drag if a["kind"] == "joint" and a["jointId"] == "head")
+
+            # Pin a body part point ('머리(head)')
+            page.click("#qa-annot-point")
+            page.click("#qa-part-head")
+            page.mouse.click(canvas_box["x"] + canvas_box["width"] * 0.5, canvas_box["y"] + canvas_box["height"] * 0.25)
+
+            # Draw a custom-labeled box ('왼팔 커터')
+            page.click("#qa-annot-box")
+            page.fill("#qa-part-custom", "왼팔 커터")
+            page.mouse.move(canvas_box["x"] + canvas_box["width"] * 0.58, canvas_box["y"] + canvas_box["height"] * 0.38)
+            page.mouse.down()
+            page.mouse.move(canvas_box["x"] + canvas_box["width"] * 0.84, canvas_box["y"] + canvas_box["height"] * 0.66, steps=5)
+            page.mouse.up()
+            page.wait_for_timeout(120)
+
+            all_annots = page.evaluate("() => window.CPT.diagnostics.getHumanAnnotations()")
+            standalone_prompt = page.input_value("#qa-fix-output")
+            annot_png = page.evaluate(
+                """async () => {
+                    const blob = await window.CPT.diagnostics.exportAnnotatedPngBlob();
+                    const buf = new Uint8Array(await blob.arrayBuffer());
+                    const view = new DataView(buf.buffer);
+                    return { isPng: buf[0]===137 && buf[1]===80, w: view.getUint32(16, false), h: view.getUint32(20, false) };
+                }"""
+            )
+
+            # Capture desktop & mobile screenshots of the 14 joints + part point + custom box!
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(150)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v063_annot_desktop_1280.png"), full_page=True)
+                page.set_viewport_size({"width": 375, "height": 812})
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(150)
+                annot_ov = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                page.screenshot(path=str(SCREENSHOT_DIR / "v063_annot_mobile_375.png"), full_page=True)
+                record(
+                    "E2E-27f3a v0.6.3 Mobile annotation viewport (375px) has zero horizontal overflow",
+                    annot_ov <= 1,
+                    f"overflow={annot_ov}px",
+                )
+                page.set_viewport_size({"width": 1280, "height": 900})
+
+            joint_count = sum(1 for a in all_annots if a["kind"] == "joint")
+            point_count = sum(1 for a in all_annots if a["kind"] == "point")
+            box_count = sum(1 for a in all_annots if a["kind"] == "box")
+            record(
+                "E2E-27f3b v0.6.3 Human annotation places/drags 14 joints, pins part, draws box, exports PNG without AI JSON",
+                human_box_before_ai is True
+                and joint_count == 14
+                and (head_after["x"] != head_before["x"] or head_after["y"] != head_before["y"])
+                and point_count == 1
+                and box_count == 1
+                and ("사람이 직접 표시한 관절 위치" in standalone_prompt)
+                and ("[점] 머리(head)" in standalone_prompt)
+                and ("[박스] 왼팔 커터" in standalone_prompt)
+                and annot_png["isPng"] is True
+                and annot_png["w"] == 460
+                and annot_png["h"] == 460,
+                f"j={joint_count}, p={point_count}, b={box_count}, head={head_before['x']}->{head_after['x']}, png={annot_png}",
+            )
+
+            # Test delete 1 & clear all before existing v0.5 AI compare check
+            page.locator("#qa-annot-list .qa-annot-del").first.click()
+            after_del_len = page.evaluate("() => window.CPT.diagnostics.getHumanAnnotations().length")
+            page.click("#qa-annot-clear")
+            after_clear_len = page.evaluate("() => window.CPT.diagnostics.getHumanAnnotations().length")
+            page.fill("#qa-part-custom", "")
+            page.click("#qa-annot-off")
+            assert after_del_len == 15 and after_clear_len == 0, f"del={after_del_len}, clear={after_clear_len}"
+
             page.click("#qa-ai-sample-btn")
             cmp_sample = page.evaluate("() => window.CPT.diagnostics.getAiComparison()")
             bad_ai_json = json.dumps({
@@ -976,8 +1081,190 @@ def main():
                 page.set_viewport_size({"width": 1280, "height": 900})
 
             diag_body_txt = page.inner_text("body")
-            # Switch back to processor tab for v0.4 handoff checks below
+            # 5) v0.6.2 + v0.7 Multi-row opaque solid-bg 5x8 sprite sheet auto-safe guard & auto-detection
             page.click("#tab-processor")
+            page.set_input_files("#proc-file-input", str(sheet_5x8_png))
+            page.wait_for_timeout(160)
+            guard_vis = page.is_visible("#proc-sheet-guard")
+            guard_safe_cls = "is-safe" in (page.get_attribute("#proc-sheet-guard", "class") or "")
+            guard_safe_txt = page.inner_text("#proc-sheet-guard-text")
+            auto_preserved = page.evaluate("() => window.CPT.processor.getState()")
+            # Manually enable trim -> warning appears with preserve button, clicking it restores safe mode
+            page.check("#proc-trim", force=True)
+            page.wait_for_timeout(100)
+            guard_warn_vis = page.is_visible("#proc-sheet-preserve-btn")
+            guard_txt = page.inner_text("#proc-sheet-guard-text")
+            page.click("#proc-sheet-preserve-btn")
+            page.wait_for_timeout(160)
+            preserved_check = page.evaluate(
+                """async () => {
+                    const st = window.CPT.processor.getState();
+                    const blob = await window.CPT.processor.exportPngBlob();
+                    const buf = new Uint8Array(await blob.arrayBuffer());
+                    const view = new DataView(buf.buffer);
+                    const ihdrW = view.getUint32(16, false);
+                    const ihdrH = view.getUint32(20, false);
+                    const url = URL.createObjectURL(blob);
+                    const img = await new Promise((res, rej) => {
+                        const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url;
+                    });
+                    const c = document.createElement('canvas'); c.width = ihdrW; c.height = ihdrH;
+                    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+                    URL.revokeObjectURL(url);
+                    const cornerAlpha = ctx.getImageData(0, 0, 1, 1).data[3];
+                    return { preset: st.preset, trim: st.trimEnabled, ihdrW, ihdrH, cornerAlpha };
+                }"""
+            )
+            page.click("#tab-diagnostics")
+            page.set_input_files("#diag-file-input", str(sheet_5x8_png))
+            page.wait_for_timeout(200)
+            s58_state = page.evaluate("() => window.CPT.diagnostics.getSheetState()")
+            s58_rep = page.evaluate("() => window.CPT.diagnostics.getSheetReport()")
+            strip_bg_vis = page.is_visible("#qa-anim-strip-bg-wrap")
+            sheet_pane_vis = page.is_visible("#qa-pane-sheet")
+            row_opts = page.evaluate("() => Array.from(document.querySelectorAll('#qa-row-select option')).map(o => o.textContent)")
+            s58_by_id = {c["id"]: c for c in s58_rep["checks"]}
+            record(
+                "E2E-27f7 v0.6.2/v0.7 Opaque 5x8 sheet auto-preserves pitch, guards manual trim, and auto-detects 8x5 in diagnostics",
+                guard_vis
+                and guard_safe_cls
+                and ("8열 × 5행" in guard_safe_txt)
+                and auto_preserved["preset"] == "original"
+                and auto_preserved["trimEnabled"] is False
+                and guard_warn_vis
+                and ("8열 × 5행" in guard_txt)
+                and preserved_check["preset"] == "original"
+                and preserved_check["trim"] is False
+                and preserved_check["ihdrW"] == 400
+                and preserved_check["ihdrH"] == 250
+                and preserved_check["cornerAlpha"] == 0
+                and sheet_pane_vis
+                and strip_bg_vis
+                and s58_state["cols"] == 8
+                and s58_state["rows"] == 5
+                and "5행" in row_opts
+                and s58_by_id["cell_coverage"]["status"] == "pass"
+                and s58_by_id["height_consistency"]["status"] == "pass"
+                and s58_by_id["foot_jitter"]["status"] == "pass",
+                f"auto={auto_preserved['preset']}/{auto_preserved['trimEnabled']}, guard_warn={guard_warn_vis}, preserved={preserved_check}, s58={s58_state}",
+            )
+
+            # 6) v0.7 Intent-Lock, Echo-Before-Execute, grid mismatch banner + 1-click sync, coordSpace cell & snap overlay PNG
+            page.click("#qa-tab-compare")
+            page.click("#qa-ai-clear-btn")
+            page.click("#qa-tab-sheet")
+            page.click("#qa-cols-6")
+            page.wait_for_timeout(120)
+            gm_vis = page.is_visible("#qa-grid-mismatch-banner")
+            gm_txt = page.inner_text("#qa-grid-mismatch-text")
+            gm_btn = page.inner_text("#qa-grid-sync-btn")
+            page.click("#qa-grid-sync-btn")
+            page.wait_for_timeout(120)
+            gm_hidden_after = not page.is_visible("#qa-grid-mismatch-banner")
+            synced_state = page.evaluate("() => window.CPT.diagnostics.getSheetState()")
+
+            # Verify dynamic Intent-Lock + Echo-Before-Execute request prompt
+            page.click("#qa-tab-compare")
+            page.evaluate(
+                """() => {
+                    window.__CPT_TEST_HOOKS__ = {};
+                    Object.defineProperty(navigator, 'clipboard', {
+                        configurable: true,
+                        value: {
+                            writeText: (t) => {
+                                window.__lastAiReq = t;
+                                return Promise.resolve();
+                            }
+                        }
+                    });
+                }"""
+            )
+            page.click("#qa-ai-req-copy-btn")
+            page.wait_for_timeout(100)
+            req_txt = page.evaluate("() => window.__lastAiReq || ''")
+            # Also check sample button produces 0-mismatch coordSpace:"cell" JSON on 5x8 sheet
+            page.click("#qa-ai-sample-btn")
+            page.wait_for_timeout(120)
+            cmp_cell_ok = page.evaluate("() => window.CPT.diagnostics.getAiComparison()")
+
+            # Inject floating socket in cell (0,0) corner -> triggers nearest-pixel snap + overlay PNG export
+            float_json = json.dumps({
+                "width": 400,
+                "height": 250,
+                "cols": 8,
+                "rows": 5,
+                "transparentBg": False,
+                "coordSpace": "cell",
+                "referenceCell": [0, 0],
+                "sockets": {"rarm": [0.02, 0.5]}
+            })
+            page.fill("#qa-ai-input", float_json)
+            page.wait_for_timeout(140)
+            cmp_snap = page.evaluate("() => window.CPT.diagnostics.getAiComparison()")
+            snap_diff_txt = page.inner_text("#qa-diff-tbody")
+            snap_fix_txt = page.input_value("#qa-fix-output")
+            ov_png = page.evaluate(
+                """async () => {
+                    const blob = await window.CPT.diagnostics.exportAnnotatedPngBlob();
+                    const buf = new Uint8Array(await blob.arrayBuffer());
+                    const view = new DataView(buf.buffer);
+                    return { isPng: buf[0]===137 && buf[1]===80, w: view.getUint32(16, false), h: view.getUint32(20, false) };
+                }"""
+            )
+            record(
+                "E2E-27f8 v0.7 Grid mismatch 1-click sync, dynamic Intent-Lock request, coordSpace:cell pass & snap overlay PNG",
+                gm_vis
+                and ("8열 × 5행 감지됨" in gm_txt)
+                and ("8×5 자동 맞춤" in gm_btn)
+                and gm_hidden_after
+                and synced_state["cols"] == 8
+                and synced_state["rows"] == 5
+                and ("[의도 잠금 헤더 · Intent-Lock]" in req_txt)
+                and ("[실행 전 복창 게이트 · Echo-Before-Execute]" in req_txt)
+                and ("400×250px" in req_txt)
+                and ('"coordSpace": "cell"' in req_txt)
+                and cmp_cell_ok["summary"]["mismatchCount"] == 0
+                and len(cmp_snap["socketSnaps"]) == 1
+                and ("추천 스냅" in snap_diff_txt)
+                and ("[추천 소켓 실픽셀 스냅 좌표]" in snap_fix_txt)
+                and ov_png["isPng"] is True
+                and ov_png["w"] == 460
+                and ov_png["h"] == 460,
+                f"gm={gm_vis}/{gm_hidden_after}, cell_ok={cmp_cell_ok['summary']}, snaps={len(cmp_snap['socketSnaps'])}, png={ov_png}",
+            )
+
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                # Show grid mismatch banner + snap arrow together for visual layout check
+                page.click("#qa-tab-sheet")
+                page.click("#qa-cols-6")
+                page.click("#qa-tab-compare")
+                page.wait_for_timeout(120)
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(140)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v07_diag_desktop_1280.png"), full_page=True)
+                page.set_viewport_size({"width": 375, "height": 812})
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(140)
+                v07_ov = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                page.screenshot(path=str(SCREENSHOT_DIR / "v07_diag_mobile_375.png"), full_page=True)
+                record(
+                    "E2E-27f9 v0.7 Diagnostics mobile viewport (375px) with grid banner & snap has zero horizontal overflow",
+                    v07_ov <= 1,
+                    f"overflow={v07_ov}px",
+                )
+                page.set_viewport_size({"width": 1280, "height": 900})
+
+            # Switch back to processor tab for v0.4 handoff checks below
+            page.set_input_files("#proc-file-input", str(ivory_char_png))
+            page.click("#tab-processor")
+            page.click("#proc-preset-sprite")
+            page.click("#proc-size-128")
+            page.check("#proc-trim", force=True)
+            page.check("#proc-pixelate", force=True)
+            page.click("#proc-px-64")
+            page.check("#proc-save-pixelated", force=True)
             page.wait_for_timeout(120)
 
             # --- 10e2. v0.4 Universal 2D/3D Standalone AI Handoff Generator E2E Tests ---

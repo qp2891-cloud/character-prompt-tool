@@ -1487,3 +1487,287 @@ test("character role persistence: saved & restored in normal and QuotaExceeded f
   storageMod.disableAndClear(mem);
   assert.equal(mem.length, 0);
 });
+
+// --- v0.6.2 Multi-row & Opaque-Background Sprite Sheet Tests ---
+
+test("v0.6.2 detectSpriteSheetGrid detects opaque solid-bg 5x8 sheet accurately", () => {
+  const w = 400;
+  const h = 250;
+  const cw = 50;
+  const ch = 50;
+  const bg = [230, 231, 235, 255];
+  const fg = [52, 58, 66, 255];
+  const buf = makeRgbaBuffer(w, h, (x, y) => {
+    const lx = x % cw;
+    const ly = y % ch;
+    return lx >= 12 && lx <= 37 && ly >= 6 && ly <= 45 ? fg : bg;
+  });
+
+  const det = assetQuality.detectSpriteSheetGrid(buf, w, h);
+  assert.equal(det.likelySheet, true);
+  assert.equal(det.method, "projection");
+  assert.equal(det.isOpaqueSolidBg, true);
+  assert.equal(det.cols, 8);
+  assert.equal(det.rows, 5);
+
+  const rep = assetQuality.analyzeSpriteSheet(buf, w, h, { cols: det.cols, rows: det.rows, rowIndex: 2 });
+  assert.equal(rep.usedColorMask, true);
+  assert.equal(rep.checks.length, 3);
+  const byId = (id) => rep.checks.find((c) => c.id === id);
+  assert.equal(byId("cell_coverage").status, "pass");
+  assert.match(byId("cell_coverage").detail, /불투명 단색/);
+  assert.equal(byId("height_consistency").status, "pass");
+  assert.equal(byId("foot_jitter").status, "pass");
+});
+
+test("v0.6.2 detectSpriteSheetGrid ignores single character with small floating overhead speck", () => {
+  const w = 128;
+  const h = 128;
+  const buf = makeRgbaBuffer(w, h, (x, y) => {
+    const inBody = x >= 44 && x <= 84 && y >= 24 && y <= 116;
+    const inSpeck = x >= 60 && x <= 66 && y >= 6 && y <= 10;
+    return inBody || inSpeck ? [30, 40, 50, 255] : [0, 0, 0, 0];
+  });
+  const det = assetQuality.detectSpriteSheetGrid(buf, w, h);
+  assert.equal(det.likelySheet, false);
+  assert.equal(det.isOpaqueSolidBg, false);
+});
+
+// --- v0.6.3 Human Visual Annotation (Joints, Part Points, Region Boxes) Tests ---
+
+test("v0.6.3 mapStagePointToAsset and mapStageBoxToAsset map, clamp, and reject tiny clicks", () => {
+  const rect = { dx: 30, dy: 20, drawW: 400, drawH: 400 };
+  const pCenter = assetQuality.mapStagePointToAsset(230, 220, rect, 128, 128);
+  assert.deepEqual(pCenter, { x: 64, y: 64, nx: 0.5, ny: 0.5 });
+
+  // Outside fitted stage clamps cleanly to [0..assetW/H]
+  const pClamp = assetQuality.mapStagePointToAsset(-50, 999, rect, 128, 128);
+  assert.deepEqual(pClamp, { x: 0, y: 128, nx: 0, ny: 1 });
+
+  // Valid box
+  const box = assetQuality.mapStageBoxToAsset(130, 120, 330, 320, rect, 128, 128);
+  assert.deepEqual(box, { x: 32, y: 32, w: 64, h: 64, nx: 0.25, ny: 0.25, nw: 0.5, nh: 0.5 });
+
+  // Tiny accidental click (<2px) returns null
+  assert.equal(assetQuality.mapStageBoxToAsset(200, 200, 202, 201, rect, 128, 128), null);
+});
+
+test("v0.6.3 buildStandardJointTemplate creates 14 joints inside bbox with zero forbidden tool names", () => {
+  const tmpl = assetQuality.buildStandardJointTemplate(
+    { minX: 28, minY: 4, w: 70, h: 124, empty: false },
+    128,
+    128
+  );
+  assert.equal(tmpl.length, 14);
+  for (const j of tmpl) {
+    assert.equal(j.kind, "joint");
+    assert.ok(j.x >= 28 && j.x <= 98, `joint ${j.jointId} x out of bbox: ${j.x}`);
+    assert.ok(j.y >= 4 && j.y <= 128, `joint ${j.jointId} y out of bbox: ${j.y}`);
+    assert.doesNotMatch(j.jointId, FORBIDDEN_TOOL_RE);
+    assert.doesNotMatch(j.label, FORBIDDEN_TOOL_RE);
+  }
+  assert.equal(assetQuality.HUMAN_JOINT_LINKS.length, 13);
+});
+
+test("v0.6.3 buildDiscrepancyFixPrompt formats standalone & combined joints/points/boxes and sanitizes paths", () => {
+  const annots = [
+    { kind: "joint", jointId: "r_wrist", label: "오른손목", x: 32, y: 74, nx: 0.25, ny: 0.578 },
+    { kind: "joint", jointId: "r_elbow", label: "오른팔꿈치", x: 40, y: 58, nx: 0.313, ny: 0.453 },
+    { kind: "point", label: "머리(head)", x: 64, y: 18, nx: 0.5, ny: 0.141 },
+    { kind: "box", label: "방패 C:\\Users\\secret\\s.png", x: 10, y: 40, w: 30, h: 40, nx: 0.078, ny: 0.313, nw: 0.234, nh: 0.313 }
+  ];
+
+  // Standalone (no AI comparison)
+  const standalone = assetQuality.buildDiscrepancyFixPrompt(null, null, "", "hero.png", annots, { width: 128, height: 128 });
+  assert.match(standalone, /사람 부위·관절 표기 전달 요청/);
+  assert.match(standalone, /128×128px/);
+  assert.match(standalone, /사람이 직접 표시한 관절 위치/);
+  assert.match(standalone, /오른손목\(r_wrist\)/);
+  assert.match(standalone, /사람이 직접 찍은 부위·영역 표기/);
+  assert.match(standalone, /\[점\] 머리\(head\)/);
+  assert.match(standalone, /\[박스\] 방패/);
+  assert.match(standalone, /사람 표기 좌표 JSON/);
+  assert.match(standalone, /"jointLinks":\[\["r_elbow","r_wrist"\]\]/);
+  assert.doesNotMatch(standalone, /C:\\Users\\secret/);
+  assert.match(standalone, /로컬 경로 제외/);
+  assert.doesNotMatch(standalone, FORBIDDEN_TOOL_RE);
+
+  // Combined with AI comparison
+  const mockCmp = {
+    summary: { status: "mismatch", mismatchCount: 1, closeCount: 0 },
+    items: [{ label: "발바닥 기준선 Y", aiText: "50px", measuredText: "128px", status: "mismatch", deltaText: "차이 78px" }]
+  };
+  const combined = assetQuality.buildDiscrepancyFixPrompt(mockCmp, "mismatch", "손목 위치 수정", "hero.png", annots, { width: 128, height: 128 });
+  assert.match(combined, /AI 수치 판단 vs 실제 픽셀 대조 수정 요청/);
+  assert.match(combined, /발바닥 기준선 Y/);
+  assert.match(combined, /오른손목\(r_wrist\)/);
+  assert.match(combined, /손목 위치 수정/);
+});
+
+// --- v0.7 Intent-Lock Header, Echo Gate, coordSpace & Nearest-Pixel Snap Tests ---
+
+test("v0.7 Intent-Lock Header & Echo-Before-Execute appear in 2D/3D metric requests and all 4 handoff modes", () => {
+  const req2d = assetQuality.buildAiMetricsRequestPrompt({
+    filename: "asset_5x8.png",
+    width: 400,
+    height: 250,
+    isTransparent: true,
+    cols: 8,
+    rows: 5,
+    likelySheet: true,
+    characterRole: "customizable"
+  });
+  assert.match(req2d, /\[의도 잠금 헤더 · Intent-Lock\]/);
+  assert.match(req2d, /\[실행 전 복창 게이트 · Echo-Before-Execute\]/);
+  assert.match(req2d, /asset_5x8\.png/);
+  assert.match(req2d, /400×250px/);
+  assert.match(req2d, /8열 × 5행/);
+  assert.match(req2d, /"coordSpace": "cell"/);
+  assert.match(req2d, /"referenceCell": \[\s*0,\s*0\s*\]/);
+  assert.match(req2d, /장비·복장 교체형/);
+  assert.doesNotMatch(req2d, FORBIDDEN_TOOL_RE);
+
+  const req3d = model3dInspector.build3dAiMetricsRequestPrompt({
+    measured: {
+      filename: "hero.glb",
+      format: "GLB",
+      fileSizeKB: 120,
+      triangleCount: 512,
+      jointCount: 12,
+      animationCount: 2,
+      animationNames: ["Idle", "Walk"],
+      materialCount: 1,
+      bbox3d: { width: 0.6, height: 1.8, depth: 0.4, minY: 0, minX: -0.3, centerX: 0, centerZ: 0 }
+    }
+  }, "fixed");
+  assert.match(req3d, /\[의도 잠금 헤더 · Intent-Lock\]/);
+  assert.match(req3d, /\[실행 전 복창 게이트 · Echo-Before-Execute\]/);
+  assert.match(req3d, /hero\.glb/);
+  assert.match(req3d, /512 tris/);
+  assert.doesNotMatch(req3d, FORBIDDEN_TOOL_RE);
+
+  for (const mode of ["sprite_2d", "multidir_2d", "char_3d", "equip_universal"]) {
+    const fixedHo = assetHandoff.buildHandoffPrompt(
+      { characterRole: "fixed", mode },
+      { hasSource: true, isTransparent: true, likelySheet: mode === "sprite_2d", detectedCols: mode === "sprite_2d" ? 8 : 1, detectedRows: mode === "sprite_2d" ? 5 : 1, filename: "a.png", outputWidth: 400, outputHeight: 250 },
+      {}
+    );
+    assert.match(fixedHo.promptText, /\[의도 잠금 헤더 · Intent-Lock\]/);
+    assert.match(fixedHo.promptText, /\[실행 전 복창 게이트 · Echo-Before-Execute\]/);
+    assert.match(fixedHo.promptText, /고정 외형 \(적군·NPC\)/);
+    assert.doesNotMatch(fixedHo.promptText, /Base Body/);
+    assert.doesNotMatch(fixedHo.promptText, /anchors\.json/);
+    assert.doesNotMatch(fixedHo.promptText, FORBIDDEN_TOOL_RE);
+  }
+});
+
+test("v0.7 coordSpace cell vs sheet both pass with 0 mismatches on 5x8 sheet; omitted coordSpace warns only on multi-sheet", () => {
+  const w = 400;
+  const h = 250;
+  const cw = 50;
+  const ch = 50;
+  const buf = makeRgbaBuffer(w, h, (x, y) => {
+    const lx = x % cw;
+    const ly = y % ch;
+    return lx >= 10 && lx <= 39 && ly >= 6 && ly <= 45 ? [60, 120, 140, 255] : [0, 0, 0, 0];
+  });
+  const qRep = assetQuality.analyzeProcessedAsset(buf, w, h, { preset: "original", trimEnabled: false });
+  const sheetRep = assetQuality.analyzeSpriteSheet(buf, w, h, { cols: 8, rows: 5, rowIndex: 0 });
+  sheetRep.likelySheet = true;
+  sheetRep.detectedCols = 8;
+  sheetRep.detectedRows = 5;
+
+  // 1. coordSpace: "cell", referenceCell: [0, 0] (0-normalized inside 50x50 cell)
+  const cellAi = assetQuality.parseAiMetricsText(JSON.stringify({
+    width: w,
+    height: h,
+    cols: 8,
+    rows: 5,
+    transparentBg: true,
+    coordSpace: "cell",
+    referenceCell: [0, 0],
+    pivot: { x: 0.5, y: 0.92 },
+    footY: 0.92,
+    bbox: { x: 0.2, y: 0.12, w: 0.6, h: 0.8 },
+    sockets: { head: [0.5, 0.25], rarm: [0.68, 0.5] }
+  }), w, h, { cols: 8, rows: 5 });
+  assert.equal(cellAi.ok, true);
+  assert.equal(cellAi.metrics.coordSpace, "cell");
+  assert.equal(cellAi.metrics.sockets.head.px.x, 25);
+  assert.equal(cellAi.metrics.sockets.head.px.y, 12.5);
+  const cellCmp = assetQuality.compareAiMetricsWithAsset(cellAi, qRep, buf, w, h, sheetRep);
+  assert.equal(cellCmp.summary.mismatchCount, 0, JSON.stringify(cellCmp.items));
+  assert.equal(cellCmp.summary.closeCount, 0, JSON.stringify(cellCmp.items));
+  assert.ok(cellCmp.resolvedCell && cellCmp.resolvedCell.w === 50);
+
+  // 2. coordSpace: "sheet", referenceCell: [0, 0]
+  const sheetAi = assetQuality.parseAiMetricsText(JSON.stringify({
+    width: w,
+    height: h,
+    cols: 8,
+    rows: 5,
+    transparentBg: true,
+    coordSpace: "sheet",
+    referenceCell: [0, 0],
+    bbox: { x: 10 / w, y: 6 / h, w: 380 / w, h: 240 / h },
+    sockets: { head: [25 / w, 15 / h], rarm: [35 / w, 25 / h] }
+  }), w, h, { cols: 8, rows: 5 });
+  const sheetCmp = assetQuality.compareAiMetricsWithAsset(sheetAi, qRep, buf, w, h, sheetRep);
+  assert.equal(sheetCmp.summary.mismatchCount, 0, JSON.stringify(sheetCmp.items));
+  assert.equal(sheetCmp.summary.closeCount, 0, JSON.stringify(sheetCmp.items));
+
+  // 3. Omitted coordSpace on 5x8 sheet emits warning ("close")
+  const omitSheetAi = assetQuality.parseAiMetricsText(JSON.stringify({ width: w, height: h, cols: 8, rows: 5 }), w, h, { cols: 8, rows: 5 });
+  const omitSheetCmp = assetQuality.compareAiMetricsWithAsset(omitSheetAi, qRep, buf, w, h, sheetRep);
+  const csWarn = omitSheetCmp.items.find((it) => it.id === "coordSpace");
+  assert.ok(csWarn && csWarn.status === "close");
+
+  // 4. Omitted coordSpace on 1x1 single sprite does NOT emit false warning
+  const singleBuf = makeRgbaBuffer(64, 64, (x, y) => (x >= 16 && x <= 47 && y >= 8 && y <= 55 ? [200, 200, 200, 255] : [0, 0, 0, 0]));
+  const singleQ = assetQuality.analyzeProcessedAsset(singleBuf, 64, 64, { preset: "square_1024" });
+  const singleAi = assetQuality.parseAiMetricsText(JSON.stringify({ width: 64, height: 64 }), 64, 64);
+  const singleCmp = assetQuality.compareAiMetricsWithAsset(singleAi, singleQ, singleBuf, 64, 64, null);
+  assert.equal(singleCmp.items.find((it) => it.id === "coordSpace"), undefined);
+});
+
+test("v0.7 nearest-opaque-pixel snap warns on floating socket and injects snap JSON + Intent-Lock into fix prompt", () => {
+  const buf = makeRgbaBuffer(100, 100, (x, y) => (x >= 35 && x <= 64 && y >= 15 && y <= 84 ? [220, 180, 120, 255] : [0, 0, 0, 0]));
+  const qRep = assetQuality.analyzeProcessedAsset(buf, 100, 100, { preset: "square_1024" });
+
+  // Floating socket at (10, 50) -> nearest foreground pixel must be (35, 50), dist=25
+  const near = assetQuality.findNearestForegroundPixel(buf, 100, 100, 10, 50);
+  assert.ok(near);
+  assert.equal(near.x, 35);
+  assert.equal(near.y, 50);
+  assert.equal(near.distPx, 25);
+
+  const ai = assetQuality.parseAiMetricsText(JSON.stringify({
+    width: 100,
+    height: 100,
+    coordSpace: "sheet",
+    sockets: { rarm: [10, 50] }
+  }), 100, 100);
+  const cmp = assetQuality.compareAiMetricsWithAsset(ai, qRep, buf, 100, 100, null);
+  const sock = cmp.items.find((it) => it.id === "socket:rarm");
+  assert.equal(sock.status, "mismatch");
+  assert.match(sock.deltaText, /허공/);
+  assert.match(sock.deltaText, /추천 스냅 \(35, 50\)px/);
+  assert.equal(cmp.socketSnaps.length, 1);
+  assert.equal(cmp.socketSnaps[0].to.x, 35);
+  assert.equal(cmp.socketSnaps[0].to.y, 50);
+
+  const fixPrompt = assetQuality.buildDiscrepancyFixPrompt(
+    cmp,
+    "mismatch",
+    "오른팔 허공 이탈",
+    "asset_square_1024.png",
+    [],
+    { width: 100, height: 100 },
+    { isTransparent: true, cols: 1, rows: 1, coordSpace: "sheet", characterRole: "fixed" }
+  );
+  assert.match(fixPrompt, /\[의도 잠금 헤더 · Intent-Lock\]/);
+  assert.match(fixPrompt, /\[추천 소켓 실픽셀 스냅 좌표\]/);
+  assert.match(fixPrompt, /"rarm":\[0\.35,0\.5\]/);
+  assert.match(fixPrompt, /3줄로 복창/);
+  assert.doesNotMatch(fixPrompt, FORBIDDEN_TOOL_RE);
+});

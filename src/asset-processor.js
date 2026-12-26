@@ -586,6 +586,11 @@
       drawInspectionOverlays(ctx, dx, dy, drawW, drawH, opts.overlayData, assetCanvas.width, assetCanvas.height);
     }
 
+    // Optional v0.6.2 sprite sheet cut-line grid overlay with active row & cell highlight
+    if (!opts.eyedropperMode && opts.sheetGridOverlay) {
+      drawSheetGridOverlay(ctx, dx, dy, drawW, drawH, opts.sheetGridOverlay);
+    }
+
     return {
       dx: dx,
       dy: dy,
@@ -626,7 +631,23 @@
 
     ctx.save();
 
+    // 0. Active reference cell highlight (when coordSpace === "cell")
+    if (ov.resolvedCell && ov.resolvedCell.w > 0 && ov.resolvedCell.h > 0) {
+      var rc = ov.resolvedCell;
+      var rcx = sx(rc.x);
+      var rcy = sy(rc.y);
+      var rcw = (rc.w / aw) * drawW;
+      var rch = (rc.h / ah) * drawH;
+      ctx.strokeStyle = "rgba(14, 116, 144, 0.9)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 3]);
+      ctx.strokeRect(rcx + 0.5, rcy + 0.5, Math.max(0, rcw - 1), Math.max(0, rch - 1));
+      drawTagLabel(ctx, "셀(" + rc.col + "," + rc.row + ")", rcx, rcy + 2, "rgba(14, 116, 144, 0.92)", "#ffffff", cw, ch);
+    }
+
     // 1. Measured (tool pixel truth) in emerald green
+    var lineX0 = ov.resolvedCell ? sx(ov.resolvedCell.x) : dx;
+    var lineX1 = ov.resolvedCell ? sx(ov.resolvedCell.x + ov.resolvedCell.w) : dx + drawW;
     if (ov.showMeasured && ov.measuredBbox && !ov.measuredBbox.empty) {
       var mb = ov.measuredBbox;
       var rx = sx(mb.minX);
@@ -646,8 +667,8 @@
         ctx.setLineDash([6, 4]);
         ctx.strokeStyle = "#10b981";
         ctx.lineWidth = 1.5;
-        ctx.moveTo(dx, fy);
-        ctx.lineTo(dx + drawW, fy);
+        ctx.moveTo(lineX0, fy);
+        ctx.lineTo(lineX1, fy);
         ctx.stroke();
       }
 
@@ -657,8 +678,8 @@
         ctx.setLineDash([4, 4]);
         ctx.strokeStyle = "rgba(16, 185, 129, 0.7)";
         ctx.lineWidth = 1.25;
-        ctx.moveTo(cx, dy);
-        ctx.lineTo(cx, dy + drawH);
+        ctx.moveTo(cx, ov.resolvedCell ? sy(ov.resolvedCell.y) : dy);
+        ctx.lineTo(cx, ov.resolvedCell ? sy(ov.resolvedCell.y + ov.resolvedCell.h) : dy + drawH);
         ctx.stroke();
       }
     }
@@ -676,7 +697,8 @@
         ctx.lineWidth = 2;
         ctx.setLineDash([4, 3]);
         ctx.strokeRect(arx + 0.5, ary + 0.5, Math.max(0, arw - 1), Math.max(0, arh - 1));
-        drawTagLabel(ctx, "AI 영역", arx + arw - 50, ary + 2, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
+        var aiBoxTagX = arw < 64 ? arx + arw + 3 : arx + arw - 50;
+        drawTagLabel(ctx, "AI 영역", aiBoxTagX, ary + 2, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
       }
 
       if (ai.footY && typeof ai.footY.px === "number") {
@@ -685,10 +707,12 @@
         ctx.setLineDash([4, 3]);
         ctx.strokeStyle = "#f97316";
         ctx.lineWidth = 2;
-        ctx.moveTo(dx, afy);
-        ctx.lineTo(dx + drawW, afy);
+        ctx.moveTo(lineX0, afy);
+        ctx.lineTo(lineX1, afy);
         ctx.stroke();
-        drawTagLabel(ctx, "AI 발바닥", dx + drawW - 64, afy - 19, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
+        var aiFootTagX = ov.resolvedCell ? lineX1 + 4 : dx + drawW - 64;
+        var aiFootTagY = ov.resolvedCell ? afy - 8 : afy - 19;
+        drawTagLabel(ctx, "AI 발바닥", aiFootTagX, aiFootTagY, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
       }
 
       if (ai.pivot && ai.pivot.px) {
@@ -733,6 +757,211 @@
       }
     }
 
+    // 2b. Nearest-foreground socket snap arrows (floating socket -> real pixel)
+    var snaps = Array.isArray(ov.socketSnaps) ? ov.socketSnaps : [];
+    if (snaps.length > 0) {
+      for (var snIdx = 0; snIdx < snaps.length; snIdx++) {
+        var sn = snaps[snIdx];
+        if (!sn || !sn.from || !sn.to) continue;
+        var fx = sx(sn.from.x);
+        var fySnap = sy(sn.from.y);
+        var tx = sx(sn.to.x);
+        var ty = sy(sn.to.y);
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = "#10b981";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(fx, fySnap);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.fillStyle = "#10b981";
+        ctx.arc(tx, ty, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        drawTagLabel(ctx, "스냅:" + sn.key, tx + 7, ty + 3, "rgba(16, 185, 129, 0.94)", "#ffffff", cw, ch);
+      }
+    }
+
+    // 3. Human visual annotations (purple joints + bone links; cobalt-blue part pins & boxes)
+    var hAnnots = Array.isArray(ov.humanAnnotations) ? ov.humanAnnotations : [];
+    if (hAnnots.length > 0) {
+      var jointMap = {};
+      var joints = [];
+      var points = [];
+      var boxes = [];
+      for (var ha = 0; ha < hAnnots.length; ha++) {
+        var item = hAnnots[ha];
+        if (!item) continue;
+        if (item.kind === "joint") {
+          joints.push(item);
+          if (item.jointId) jointMap[item.jointId] = item;
+        } else if (item.kind === "box") {
+          boxes.push(item);
+        } else if (item.kind === "point") {
+          points.push(item);
+        }
+      }
+
+      // Boxes first so dots & labels remain readable on top
+      for (var bxIdx = 0; bxIdx < boxes.length; bxIdx++) {
+        var bItem = boxes[bxIdx];
+        var hbx = sx(bItem.x);
+        var hby = sy(bItem.y);
+        var hbw = Math.max(2, (bItem.w / aw) * drawW);
+        var hbh = Math.max(2, (bItem.h / ah) * drawH);
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(37, 99, 235, 0.14)";
+        ctx.fillRect(hbx, hby, hbw, hbh);
+        ctx.strokeStyle = "#2563eb";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(hbx + 0.5, hby + 0.5, Math.max(0, hbw - 1), Math.max(0, hbh - 1));
+        var corners = [[hbx, hby], [hbx + hbw, hby], [hbx, hby + hbh], [hbx + hbw, hby + hbh]];
+        for (var ci = 0; ci < corners.length; ci++) {
+          ctx.beginPath();
+          ctx.fillStyle = "#2563eb";
+          ctx.arc(corners[ci][0], corners[ci][1], 3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        drawTagLabel(ctx, bItem.label || "영역", hbx, hby - 18, "rgba(37, 99, 235, 0.92)", "#ffffff", cw, ch);
+      }
+
+      // Joint bone links
+      var links = Array.isArray(ov.jointLinks) ? ov.jointLinks : [];
+      if (links.length > 0 && joints.length >= 2) {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = "rgba(124, 58, 237, 0.82)";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        for (var li = 0; li < links.length; li++) {
+          var jA = jointMap[links[li][0]];
+          var jB = jointMap[links[li][1]];
+          if (!jA || !jB) continue;
+          ctx.moveTo(sx(jA.x), sy(jA.y));
+          ctx.lineTo(sx(jB.x), sy(jB.y));
+        }
+        ctx.stroke();
+      }
+
+      // Joint dots (purple)
+      for (var ji = 0; ji < joints.length; ji++) {
+        var jObj = joints[ji];
+        var jx = sx(jObj.x);
+        var jy = sy(jObj.y);
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.fillStyle = "#7c3aed";
+        ctx.arc(jx, jy, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        var isRightSide = jObj.jointId && jObj.jointId.indexOf("r_") === 0;
+        var jLbl = jObj.label || jObj.jointId || "관절";
+        var jTagX = isRightSide ? jx - (jLbl.length * 10 + 18) : jx + 7;
+        drawTagLabel(ctx, jLbl, jTagX, jy - 8, "rgba(124, 58, 237, 0.9)", "#ffffff", cw, ch);
+      }
+
+      // Part pins (cobalt blue)
+      for (var pi = 0; pi < points.length; pi++) {
+        var pItem = points[pi];
+        var hpx = sx(pItem.x);
+        var hpy = sy(pItem.y);
+        ctx.setLineDash([]);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(hpx - 9, hpy); ctx.lineTo(hpx + 9, hpy);
+        ctx.moveTo(hpx, hpy - 9); ctx.lineTo(hpx, hpy + 9);
+        ctx.stroke();
+        ctx.strokeStyle = "#2563eb";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(hpx - 9, hpy); ctx.lineTo(hpx + 9, hpy);
+        ctx.moveTo(hpx, hpy - 9); ctx.lineTo(hpx, hpy + 9);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.fillStyle = "#2563eb";
+        ctx.arc(hpx, hpy, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        drawTagLabel(ctx, pItem.label || "부위", hpx + 8, hpy - 18, "rgba(37, 99, 235, 0.94)", "#ffffff", cw, ch);
+      }
+    }
+
+    // Live box drag preview
+    if (ov.draftBox && ov.draftBox.w > 0 && ov.draftBox.h > 0) {
+      var db = ov.draftBox;
+      var dbx = sx(db.x);
+      var dby = sy(db.y);
+      var dbw = Math.max(2, (db.w / aw) * drawW);
+      var dbh = Math.max(2, (db.h / ah) * drawH);
+      ctx.save();
+      ctx.fillStyle = "rgba(37, 99, 235, 0.2)";
+      ctx.fillRect(dbx, dby, dbw, dbh);
+      ctx.strokeStyle = "#2563eb";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(dbx + 0.5, dby + 0.5, Math.max(0, dbw - 1), Math.max(0, dbh - 1));
+      ctx.restore();
+      drawTagLabel(ctx, db.label || "박스 영역", dbx, dby - 18, "rgba(37, 99, 235, 0.92)", "#ffffff", cw, ch);
+    }
+
+    ctx.restore();
+  }
+
+  function drawSheetGridOverlay(ctx, dx, dy, drawW, drawH, grid) {
+    var cols = Math.max(1, Number(grid.cols) || 1);
+    var rows = Math.max(1, Number(grid.rows) || 1);
+    var rowIndex = Math.max(0, Math.min(rows - 1, Number(grid.rowIndex) || 0));
+    var frameIndex = Math.max(0, Math.min(cols - 1, Number(grid.frameIndex) || 0));
+    var cellW = drawW / cols;
+    var cellH = drawH / rows;
+    var cw = ctx.canvas.width;
+    var ch = ctx.canvas.height;
+
+    ctx.save();
+    // Active row highlight
+    var ry = dy + rowIndex * cellH;
+    ctx.fillStyle = "rgba(16, 185, 129, 0.12)";
+    ctx.fillRect(dx, ry, drawW, cellH);
+
+    // Uniform cut-line grid
+    ctx.strokeStyle = "rgba(22, 58, 53, 0.38)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var c = 0; c <= cols; c++) {
+      var lx = Math.round(dx + c * cellW) + 0.5;
+      ctx.moveTo(lx, dy);
+      ctx.lineTo(lx, dy + drawH);
+    }
+    for (var r = 0; r <= rows; r++) {
+      var ly = Math.round(dy + r * cellH) + 0.5;
+      ctx.moveTo(dx, ly);
+      ctx.lineTo(dx + drawW, ly);
+    }
+    ctx.stroke();
+
+    // Active row border
+    ctx.strokeStyle = "rgba(16, 185, 129, 0.85)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(dx + 0.5, ry + 0.5, Math.max(0, drawW - 1), Math.max(0, cellH - 1));
+
+    // Active cell highlight
+    var cx = dx + frameIndex * cellW;
+    ctx.strokeStyle = "#f97316";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx + 1, ry + 1, Math.max(0, cellW - 2), Math.max(0, cellH - 2));
+    drawTagLabel(ctx, (rowIndex + 1) + "행·" + (frameIndex + 1), cx, ry - 18, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
     ctx.restore();
   }
 

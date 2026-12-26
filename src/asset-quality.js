@@ -25,6 +25,9 @@
   var UNIX_PATH_RE = /(?:^|[\s"'(\[])\/(?:Users|home|tmp|var|mnt|opt|etc)\/[^\s"')\]\r\n]+/g;
 
   var AI_METRICS_REQUEST_PROMPT = [
+    "[실행 전 복창 게이트 · Echo-Before-Execute]",
+    "수치를 계산하기 전에 이해한 기준 파일·실해상도·투명 여부·격자(cols×rows)·좌표계(coordSpace)를 5줄로 먼저 복창하고, 다르면 바로 멈춰 줘.",
+    "",
     "방금 생성하거나 분석한 게임 캐릭터 에셋에 대해, 아래 형식의 JSON 수치만 정확하게 정리해 줘. 추정 값은 표시하고 모르면 null로 남겨 줘.",
     "```json",
     "{",
@@ -34,6 +37,8 @@
     '  "rows": 1,',
     '  "fps": 8,',
     '  "transparentBg": true,',
+    '  "coordSpace": "sheet",',
+    '  "referenceCell": [0, 0],',
     '  "pivot": { "x": 0.5, "y": 1.0 },',
     '  "footY": 1.0,',
     '  "bbox": { "x": 0.25, "y": 0.1, "w": 0.5, "h": 0.85 },',
@@ -47,6 +52,78 @@
     "}",
     "```"
   ].join("\n");
+
+  function buildAiMetricsRequestPrompt(context) {
+    var ctx = context || {};
+    var w = Math.max(0, Math.round(Number(ctx.width) || 0));
+    var h = Math.max(0, Math.round(Number(ctx.height) || 0));
+    if (w <= 0 || h <= 0) {
+      return AI_METRICS_REQUEST_PROMPT;
+    }
+
+    var safeFile = sanitizeText(ctx.filename || "asset.png") || "asset.png";
+    var cols = Math.max(1, Math.round(Number(ctx.cols) || 1));
+    var rows = Math.max(1, Math.round(Number(ctx.rows) || 1));
+    var isSheet = Boolean(cols > 1 || rows > 1 || ctx.likelySheet);
+    var isTrans = ctx.isTransparent === false ? false : true;
+    var refCell = Array.isArray(ctx.referenceCell) && ctx.referenceCell.length >= 2
+      ? [Math.max(0, Math.min(cols - 1, Math.round(Number(ctx.referenceCell[0]) || 0))), Math.max(0, Math.min(rows - 1, Math.round(Number(ctx.referenceCell[1]) || 0)))]
+      : [0, 0];
+    var coordSpace = ctx.coordSpace === "cell" || ctx.coordSpace === "sheet"
+      ? ctx.coordSpace
+      : (isSheet ? "cell" : "sheet");
+    var roleText = ctx.characterRole === "customizable"
+      ? "장비·복장 교체형 (플레이어블)"
+      : "고정 외형 (적군·NPC)";
+    var gridText = isSheet
+      ? cols + "열 × " + rows + "행 (셀 크기 " + Math.floor(w / cols) + "×" + Math.floor(h / rows) + "px)"
+      : "단일 캐릭터 (1×1)";
+    var coordText = coordSpace === "cell"
+      ? '"cell" (referenceCell [' + refCell[0] + ", " + refCell[1] + "] 단일 셀 내부 0~1 정규화 좌표)"
+      : '"sheet" (전체 이미지 기준 0~1 정규화 좌표)';
+
+    var sampleObj = {
+      width: w,
+      height: h,
+      cols: cols,
+      rows: rows,
+      fps: 8,
+      transparentBg: isTrans,
+      coordSpace: coordSpace,
+      referenceCell: refCell,
+      pivot: { x: 0.5, y: 1.0 },
+      footY: 1.0,
+      bbox: coordSpace === "cell"
+        ? { x: 0.2, y: 0.08, w: 0.6, h: 0.88 }
+        : { x: 0.0, y: 0.0, w: 1.0, h: 1.0 },
+      sockets: {
+        head: [0.5, 0.2],
+        rarm: [0.72, 0.48],
+        larm: [0.28, 0.48]
+      },
+      contrastRatio: null,
+      notes: "관찰 요약 한 줄"
+    };
+
+    return [
+      "[의도 잠금 헤더 · Intent-Lock]",
+      "- 대상 파일: " + safeFile,
+      "- 실측 해상도: " + w + "×" + h + "px",
+      "- 배경 상태: " + (isTrans ? "투명 배경(RGBA)" : "불투명 배경(누끼 전)"),
+      "- 시트 격자: " + gridText,
+      "- 좌표계 기준(coordSpace): " + coordText,
+      "- 캐릭터 유형: " + roleText,
+      "- 금지 사항: 직전 원본·다른 해상도 파일로 추정 응답 금지, 확인 못 한 값은 null 유지",
+      "",
+      "[실행 전 복창 게이트 · Echo-Before-Execute]",
+      "수치를 계산하기 전에 아래 5개 전제(대상 파일·실해상도·투명 여부·격자·coordSpace)를 5줄로 먼저 복창해 줘. 위 의도 잠금 헤더와 하나라도 다르면 계산하지 말고 즉시 멈춰 줘.",
+      "",
+      "복창 후 아래 JSON 스키마 형식으로 실제 픽셀 기준 수치만 정확하게 정리해 줘.",
+      "```json",
+      JSON.stringify(sampleObj, null, 2),
+      "```"
+    ].join("\n");
+  }
 
   function sanitizeText(raw) {
     if (typeof raw !== "string") return "";
@@ -723,6 +800,9 @@
       cols: null,
       rows: null,
       fps: null,
+      coordSpace: null,
+      referenceCell: null,
+      resolvedCell: null,
       pivot: null,
       footY: null,
       bbox: null,
@@ -733,12 +813,106 @@
     };
   }
 
+  function normalizeCoordSpace(raw) {
+    if (typeof raw !== "string") return null;
+    var s = raw.trim().toLowerCase();
+    if (s === "cell" || s === "frame" || s === "single_cell" || s === "local") return "cell";
+    if (s === "sheet" || s === "full" || s === "image" || s === "global") return "sheet";
+    return null;
+  }
+
+  function normalizeReferenceCell(raw) {
+    var col;
+    var row;
+    if (Array.isArray(raw) && raw.length >= 2) {
+      col = Math.round(Number(raw[0]));
+      row = Math.round(Number(raw[1]));
+    } else if (raw && typeof raw === "object") {
+      col = Math.round(Number(raw.col != null ? raw.col : raw.x));
+      row = Math.round(Number(raw.row != null ? raw.row : raw.y));
+    } else {
+      return null;
+    }
+    if (!Number.isFinite(col) || !Number.isFinite(row) || col < 0 || row < 0) return null;
+    return [col, row];
+  }
+
+  function resolveCellAndMapCoords(metrics, rw, rh, options) {
+    var opts = options || {};
+    var effCols = Math.max(1, Math.round(Number(metrics.cols || opts.cols || 1)));
+    var effRows = Math.max(1, Math.round(Number(metrics.rows || opts.rows || 1)));
+    if ((effCols <= 1 && effRows <= 1) || rw <= 0 || rh <= 0) {
+      return;
+    }
+    var refCol = metrics.referenceCell ? metrics.referenceCell[0] : 0;
+    var refRow = metrics.referenceCell ? metrics.referenceCell[1] : 0;
+    var cellCol = Math.max(0, Math.min(effCols - 1, refCol));
+    var cellRow = Math.max(0, Math.min(effRows - 1, refRow));
+    var cellW = rw / effCols;
+    var cellH = rh / effRows;
+    var cellX = cellCol * cellW;
+    var cellY = cellRow * cellH;
+    metrics.resolvedCell = {
+      col: cellCol,
+      row: cellRow,
+      x: roundNum(cellX, 1),
+      y: roundNum(cellY, 1),
+      w: roundNum(cellW, 1),
+      h: roundNum(cellH, 1),
+      cols: effCols,
+      rows: effRows
+    };
+
+    if (metrics.coordSpace !== "cell") {
+      return;
+    }
+
+    function mapLocalPoint(rawObj, isNorm) {
+      var lx = isNorm ? rawObj.x * cellW : rawObj.x;
+      var ly = isNorm ? rawObj.y * cellH : rawObj.y;
+      return {
+        cellPx: { x: roundNum(lx, 1), y: roundNum(ly, 1) },
+        px: { x: roundNum(cellX + lx, 1), y: roundNum(cellY + ly, 1) }
+      };
+    }
+
+    if (metrics.pivot && metrics.pivot.raw) {
+      var pMapped = mapLocalPoint(metrics.pivot.raw, metrics.pivot.normalized);
+      metrics.pivot.cellPx = pMapped.cellPx;
+      metrics.pivot.px = pMapped.px;
+    }
+    if (metrics.footY && typeof metrics.footY.raw === "number") {
+      var lyFoot = metrics.footY.normalized ? metrics.footY.raw * cellH : metrics.footY.raw;
+      metrics.footY.cellPx = roundNum(lyFoot, 1);
+      metrics.footY.px = roundNum(cellY + lyFoot, 1);
+    }
+    if (metrics.bbox && metrics.bbox.raw) {
+      var br = metrics.bbox.raw;
+      var bn = metrics.bbox.normalized;
+      var bx = bn ? br.x * cellW : br.x;
+      var by = bn ? br.y * cellH : br.y;
+      var bw = bn ? br.w * cellW : br.w;
+      var bh = bn ? br.h * cellH : br.h;
+      metrics.bbox.cellPx = { x: roundNum(bx, 1), y: roundNum(by, 1), w: roundNum(bw, 1), h: roundNum(bh, 1) };
+      metrics.bbox.px = { x: roundNum(cellX + bx, 1), y: roundNum(cellY + by, 1), w: roundNum(bw, 1), h: roundNum(bh, 1) };
+    }
+    var sKeys = Object.keys(metrics.sockets || {});
+    for (var i = 0; i < sKeys.length; i++) {
+      var sItem = metrics.sockets[sKeys[i]];
+      if (!sItem || !sItem.raw) continue;
+      var sMapped = mapLocalPoint(sItem.raw, sItem.normalized);
+      sItem.cellPx = sMapped.cellPx;
+      sItem.px = sMapped.px;
+    }
+  }
+
   function countParsedFields(m) {
     var c = 0;
     if (m.width !== null || m.height !== null) c += 1;
     if (m.cols !== null) c += 1;
     if (m.rows !== null) c += 1;
     if (m.fps !== null) c += 1;
+    if (m.coordSpace !== null) c += 1;
     if (m.pivot !== null) c += 1;
     if (m.footY !== null) c += 1;
     if (m.bbox !== null) c += 1;
@@ -751,10 +925,11 @@
   /**
    * Parses pasted AI judgment (JSON, markdown fenced JSON, or free-form Korean/English key:value lines).
    */
-  function parseAiMetricsText(rawText, refWidth, refHeight) {
+  function parseAiMetricsText(rawText, refWidth, refHeight, options) {
     var text = typeof rawText === "string" ? rawText.trim() : "";
     var rw = Number(refWidth) || 0;
     var rh = Number(refHeight) || 0;
+    var opts = options || {};
     var metrics = buildEmptyMetrics();
 
     if (!text) {
@@ -780,6 +955,11 @@
       if (Number.isFinite(rowsVal) && rowsVal >= 1 && rowsVal <= 32) metrics.rows = Math.round(rowsVal);
       var fpsVal = Number(pickFirst(jsonObj, ["fps", "frameRate"]));
       if (Number.isFinite(fpsVal) && fpsVal >= 1 && fpsVal <= 60) metrics.fps = Math.round(fpsVal);
+
+      var csRaw = pickFirst(jsonObj, ["coordSpace", "coord_space", "coordinateSpace"]);
+      if (csRaw !== undefined) metrics.coordSpace = normalizeCoordSpace(csRaw);
+      var rcRaw = pickFirst(jsonObj, ["referenceCell", "reference_cell", "cellIndex", "cell"]);
+      if (rcRaw !== undefined) metrics.referenceCell = normalizeReferenceCell(rcRaw);
 
       var pivotRaw = pickFirst(jsonObj, ["pivot", "anchor"]);
       if (pivotRaw !== undefined) metrics.pivot = toPixelPoint(pivotRaw, rw, rh);
@@ -810,14 +990,19 @@
       var notesRaw = pickFirst(jsonObj, ["notes", "summary", "comment"]);
       if (typeof notesRaw === "string") metrics.notes = sanitizeText(notesRaw).slice(0, 240);
 
+      resolveCellAndMapCoords(metrics, rw, rh, opts);
+
       var jCount = countParsedFields(metrics);
+      var csSuffix = metrics.coordSpace === "cell" && metrics.resolvedCell
+        ? " (셀 [" + metrics.resolvedCell.col + "," + metrics.resolvedCell.row + "] 기준 변환)"
+        : "";
       return {
         ok: jCount > 0,
         sourceFormat: "json",
         parsedFieldCount: jCount,
         metrics: metrics,
         parseNote: jCount > 0
-          ? "JSON에서 수치 " + jCount + "개 항목을 읽었어요."
+          ? "JSON에서 수치 " + jCount + "개 항목을 읽었어요." + csSuffix
           : "JSON 형식이지만 비교할 수 있는 수치 필드가 없어요."
       };
     }
@@ -839,6 +1024,14 @@
     var fpsMatch = /(?:fps\s*[:=]\s*(\d{1,2})|(\d{1,2})\s*fps)/i.exec(text);
     if (fpsMatch) {
       metrics.fps = parseInt(fpsMatch[1] || fpsMatch[2], 10);
+    }
+    var csMatch = /(?:coordSpace|좌표계)\s*[:=]\s*["']?(cell|sheet|frame|full)["']?/i.exec(text);
+    if (csMatch) {
+      metrics.coordSpace = normalizeCoordSpace(csMatch[1]);
+    }
+    var rcMatch = /(?:referenceCell|기준\s*셀)\s*[:=]?\s*[\[(]\s*(\d{1,2})\s*,\s*(\d{1,2})\s*[\])]/i.exec(text);
+    if (rcMatch) {
+      metrics.referenceCell = [parseInt(rcMatch[1], 10), parseInt(rcMatch[2], 10)];
     }
     var pivotMatch = /(?:피벗|pivot|anchor)\s*[:=]?\s*\(?\s*([0-9.]+)\s*,\s*([0-9.]+)\s*\)?/i.exec(text);
     if (pivotMatch) {
@@ -866,6 +1059,8 @@
       if (sPt) metrics.sockets[sName] = sPt;
     }
 
+    resolveCellAndMapCoords(metrics, rw, rh, opts);
+
     var tCount = countParsedFields(metrics);
     return {
       ok: tCount > 0,
@@ -876,6 +1071,159 @@
         ? "답변 문구에서 수치 " + tCount + "개 항목을 추출했어요."
         : "비교할 수 있는 수치를 찾지 못했어요. [AI에게 수치 요청 복사]로 JSON 답변을 받아 붙여 넣어 보세요."
     };
+  }
+
+  function isForegroundPixel(rgba, offset, bgInfo) {
+    if (bgInfo && bgInfo.isOpaqueSolidBg && bgInfo.bgColor) {
+      var bc = bgInfo.bgColor;
+      return Math.max(
+        Math.abs(rgba[offset] - bc.r),
+        Math.abs(rgba[offset + 1] - bc.g),
+        Math.abs(rgba[offset + 2] - bc.b)
+      ) > 26;
+    }
+    return rgba[offset + 3] >= 16;
+  }
+
+  function computeCellMeasuredTruth(rgba, width, height, cellRect, bgInfo) {
+    if (!rgba || !width || !height || !cellRect) {
+      return { empty: true, bbox: { minX: 0, minY: 0, maxX: 0, maxY: 0, w: 0, h: 0, empty: true }, footY: 0, centerX: 0, pivotX: 0, pivotY: 0 };
+    }
+    var x0 = Math.max(0, Math.floor(cellRect.x));
+    var y0 = Math.max(0, Math.floor(cellRect.y));
+    var x1 = Math.min(width - 1, Math.floor(cellRect.x + cellRect.w) - 1);
+    var y1 = Math.min(height - 1, Math.floor(cellRect.y + cellRect.h) - 1);
+    var minX = width;
+    var minY = height;
+    var maxX = -1;
+    var maxY = -1;
+    for (var y = y0; y <= y1; y++) {
+      var rowOff = y * width;
+      for (var x = x0; x <= x1; x++) {
+        if (isForegroundPixel(rgba, (rowOff + x) * 4, bgInfo)) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) {
+      return { empty: true, bbox: { minX: 0, minY: 0, maxX: 0, maxY: 0, w: 0, h: 0, empty: true }, footY: 0, centerX: 0, pivotX: 0, pivotY: 0 };
+    }
+    var bw = maxX - minX + 1;
+    var bh = maxY - minY + 1;
+    var centerX = roundNum(minX + bw / 2, 1);
+    var footY = maxY + 1;
+    return {
+      empty: false,
+      bbox: { minX: minX, minY: minY, maxX: maxX, maxY: maxY, w: bw, h: bh, empty: false },
+      footY: footY,
+      centerX: centerX,
+      pivotX: centerX,
+      pivotY: footY
+    };
+  }
+
+  function findNearestForegroundPixel(rgba, width, height, px, py, options) {
+    if (!rgba || width <= 0 || height <= 0) return null;
+    var opts = options || {};
+    var bgInfo = opts.bgInfo || null;
+    var b = opts.bounds || null;
+
+    function searchInBounds(xMin, yMin, xMax, yMax) {
+      var sx = Math.max(xMin, Math.min(xMax, Math.round(px)));
+      var sy = Math.max(yMin, Math.min(yMax, Math.round(py)));
+      var maxSpan = Math.max(
+        Math.abs(sx - xMin),
+        Math.abs(xMax - sx),
+        Math.abs(sy - yMin),
+        Math.abs(yMax - sy)
+      );
+      var limit = typeof opts.maxRadius === "number" ? Math.min(maxSpan, opts.maxRadius) : maxSpan;
+      var bestDistSq = Infinity;
+      var bestX = -1;
+      var bestY = -1;
+
+      if (isForegroundPixel(rgba, (sy * width + sx) * 4, bgInfo)) {
+        return { x: sx, y: sy, distSq: 0 };
+      }
+
+      for (var r = 1; r <= limit; r++) {
+        if (bestDistSq < r * r) break;
+        var lx = Math.max(xMin, sx - r);
+        var rx = Math.min(xMax, sx + r);
+        var ty = Math.max(yMin, sy - r);
+        var by = Math.min(yMax, sy + r);
+
+        var x;
+        var y;
+        var dSq;
+        if (sy - r >= yMin) {
+          var topOff = (sy - r) * width;
+          for (x = lx; x <= rx; x++) {
+            if (isForegroundPixel(rgba, (topOff + x) * 4, bgInfo)) {
+              dSq = (x - px) * (x - px) + (sy - r - py) * (sy - r - py);
+              if (dSq < bestDistSq) { bestDistSq = dSq; bestX = x; bestY = sy - r; }
+            }
+          }
+        }
+        if (sy + r <= yMax) {
+          var botOff = (sy + r) * width;
+          for (x = lx; x <= rx; x++) {
+            if (isForegroundPixel(rgba, (botOff + x) * 4, bgInfo)) {
+              dSq = (x - px) * (x - px) + (sy + r - py) * (sy + r - py);
+              if (dSq < bestDistSq) { bestDistSq = dSq; bestX = x; bestY = sy + r; }
+            }
+          }
+        }
+        if (sx - r >= xMin) {
+          for (y = ty + 1; y <= by - 1; y++) {
+            if (isForegroundPixel(rgba, (y * width + (sx - r)) * 4, bgInfo)) {
+              dSq = (sx - r - px) * (sx - r - px) + (y - py) * (y - py);
+              if (dSq < bestDistSq) { bestDistSq = dSq; bestX = sx - r; bestY = y; }
+            }
+          }
+        }
+        if (sx + r <= xMax) {
+          for (y = ty + 1; y <= by - 1; y++) {
+            if (isForegroundPixel(rgba, (y * width + (sx + r)) * 4, bgInfo)) {
+              dSq = (sx + r - px) * (sx + r - px) + (y - py) * (y - py);
+              if (dSq < bestDistSq) { bestDistSq = dSq; bestX = sx + r; bestY = y; }
+            }
+          }
+        }
+      }
+
+      return bestX >= 0 ? { x: bestX, y: bestY, distSq: bestDistSq } : null;
+    }
+
+    var found = null;
+    if (b && b.w > 0 && b.h > 0) {
+      found = searchInBounds(
+        Math.max(0, Math.floor(b.x)),
+        Math.max(0, Math.floor(b.y)),
+        Math.min(width - 1, Math.floor(b.x + b.w) - 1),
+        Math.min(height - 1, Math.floor(b.y + b.h) - 1)
+      );
+    }
+    if (!found) {
+      found = searchInBounds(0, 0, width - 1, height - 1);
+    }
+    if (!found) return null;
+
+    var res = {
+      x: found.x,
+      y: found.y,
+      nx: roundNum(found.x / width, 3),
+      ny: roundNum(found.y / height, 3),
+      distPx: roundNum(Math.sqrt(found.distSq), 1)
+    };
+    if (b && b.w > 0 && b.h > 0) {
+      res.cellNx = roundNum(Math.max(0, Math.min(1, (found.x - b.x) / b.w)), 3);
+      res.cellNy = roundNum(Math.max(0, Math.min(1, (found.y - b.y) / b.h)), 3);
+    }
+    return res;
   }
 
   function computeBboxIoU(a, b) {
@@ -890,23 +1238,24 @@
     return union > 0 ? roundNum((inter / union) * 100, 1) : 0;
   }
 
-  function checkPixelHitRadius(rgba, width, height, px, py, radius) {
+  function checkPixelHitRadius(rgba, width, height, px, py, radius, bgInfo) {
     var cx = Math.round(px);
     var cy = Math.round(py);
     if (cx < 0 || cy < 0 || cx >= width || cy >= height) {
       return { inBounds: false, alpha: 0, hit: false };
     }
-    var centerAlpha = rgba[(cy * width + cx) * 4 + 3];
-    if (centerAlpha >= 16) return { inBounds: true, alpha: centerAlpha, hit: true };
+    var centerOff = (cy * width + cx) * 4;
+    var centerAlpha = rgba[centerOff + 3];
+    if (isForegroundPixel(rgba, centerOff, bgInfo)) return { inBounds: true, alpha: centerAlpha, hit: true };
     for (var dy = -radius; dy <= radius; dy++) {
       for (var dx = -radius; dx <= radius; dx++) {
         if (dx * dx + dy * dy > radius * radius) continue;
         var nx = cx + dx;
         var ny = cy + dy;
         if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-        var na = rgba[(ny * width + nx) * 4 + 3];
-        if (na >= 16) {
-          return { inBounds: true, alpha: na, hit: true };
+        var nOff = (ny * width + nx) * 4;
+        if (isForegroundPixel(rgba, nOff, bgInfo)) {
+          return { inBounds: true, alpha: rgba[nOff + 3], hit: true };
         }
       }
     }
@@ -920,13 +1269,80 @@
     if (!parsedAi || !parsedAi.ok || !qualityReport || !qualityReport.measured) {
       return {
         summary: { status: "empty", label: "대조 대기 중", matchCount: 0, closeCount: 0, mismatchCount: 0, infoCount: 0 },
-        items: []
+        items: [],
+        resolvedCell: null,
+        cellMeasured: null,
+        socketSnaps: []
       };
     }
 
     var m = parsedAi.metrics;
     var real = qualityReport.measured;
     var items = [];
+    var socketSnaps = [];
+    var bgInfo = rgba ? detectOpaqueSolidBackground(rgba, width, height) : { isOpaqueSolidBg: false, bgColor: null };
+    var effCols = (sheetReport && typeof sheetReport.cols === "number" ? sheetReport.cols : 0) || m.cols || 1;
+    var effRows = (sheetReport && typeof sheetReport.rows === "number" ? sheetReport.rows : 0) || m.rows || 1;
+    var isMultiSheet = Boolean((m.cols && m.cols > 1) || (m.rows && m.rows > 1) || (sheetReport && sheetReport.likelySheet));
+
+    // Resolve cell rect using sheetReport fallback if parseAiMetricsText didn't receive sheet cols/rows
+    var activeCell = m.resolvedCell || null;
+    if (!activeCell && isMultiSheet && (effCols > 1 || effRows > 1) && real.width > 0 && real.height > 0) {
+      var fc = m.referenceCell ? Math.max(0, Math.min(effCols - 1, m.referenceCell[0])) : 0;
+      var fr = m.referenceCell ? Math.max(0, Math.min(effRows - 1, m.referenceCell[1])) : 0;
+      activeCell = {
+        col: fc,
+        row: fr,
+        x: roundNum((real.width / effCols) * fc, 1),
+        y: roundNum((real.height / effRows) * fr, 1),
+        w: roundNum(real.width / effCols, 1),
+        h: roundNum(real.height / effRows, 1),
+        cols: effCols,
+        rows: effRows
+      };
+    }
+
+    var cellMeasured = null;
+    var useCellTruth = Boolean(m.coordSpace === "cell" && activeCell && rgba);
+    if (useCellTruth) {
+      cellMeasured = computeCellMeasuredTruth(rgba, width, height, activeCell, bgInfo);
+      if (cellMeasured.empty) cellMeasured = null;
+    }
+
+    var refMeasure = cellMeasured || real;
+    var refWDim = cellMeasured && activeCell ? activeCell.w : real.width;
+    var refHDim = cellMeasured && activeCell ? activeCell.h : real.height;
+
+    // 0. Coordinate space contract
+    if (m.coordSpace === "cell") {
+      var cellTag = activeCell ? "[" + activeCell.col + ", " + activeCell.row + "]" : "[0, 0]";
+      items.push({
+        id: "coordSpace",
+        label: "좌표계(coordSpace)",
+        aiText: "cell " + cellTag,
+        measuredText: "셀 " + cellTag + " 기준 변환됨",
+        status: "match",
+        deltaText: "단일 셀 좌표 환산 적용"
+      });
+    } else if (m.coordSpace === "sheet") {
+      items.push({
+        id: "coordSpace",
+        label: "좌표계(coordSpace)",
+        aiText: "sheet (전체)",
+        measuredText: "전체 시트 기준",
+        status: "match",
+        deltaText: "일치"
+      });
+    } else if (isMultiSheet) {
+      items.push({
+        id: "coordSpace",
+        label: "좌표계(coordSpace)",
+        aiText: "미기재",
+        measuredText: effCols + "×" + effRows + " 시트",
+        status: "close",
+        deltaText: "다중 프레임 시트인데 coordSpace(\"cell\" 또는 \"sheet\")가 없어요. 단일 셀 기준이면 coordSpace: \"cell\"을 명시하세요."
+      });
+    }
 
     // 1. Dimensions
     if (m.width !== null || m.height !== null) {
@@ -960,17 +1376,17 @@
 
     // 3. Pivot point
     if (m.pivot && m.pivot.px) {
-      var dx = m.pivot.px.x - real.pivotX;
-      var dy = m.pivot.px.y - real.pivotY;
+      var dx = m.pivot.px.x - refMeasure.pivotX;
+      var dy = m.pivot.px.y - refMeasure.pivotY;
       var dist = roundNum(Math.sqrt(dx * dx + dy * dy), 1);
-      var refDim = Math.max(1, Math.min(real.width, real.height));
+      var refDim = Math.max(1, Math.min(refWDim, refHDim));
       var pct = roundNum((dist / refDim) * 100, 1);
       var pStatus = dist <= 3 || pct <= 4 ? "match" : pct <= 10 ? "close" : "mismatch";
       items.push({
         id: "pivot",
-        label: "피벗(발바닥 중앙)",
+        label: cellMeasured ? "피벗(셀 발바닥 중앙)" : "피벗(발바닥 중앙)",
         aiText: "(" + m.pivot.px.x + ", " + m.pivot.px.y + ")px",
-        measuredText: "(" + real.pivotX + ", " + real.pivotY + ")px",
+        measuredText: "(" + refMeasure.pivotX + ", " + refMeasure.pivotY + ")px",
         status: pStatus,
         deltaText: "오차 " + dist + "px (" + pct + "%)"
       });
@@ -978,27 +1394,27 @@
 
     // 4. Foot baseline Y
     if (m.footY && typeof m.footY.px === "number") {
-      var fDiff = roundNum(Math.abs(m.footY.px - real.footY), 1);
-      var fPct = real.height > 0 ? roundNum((fDiff / real.height) * 100, 1) : 0;
+      var fDiff = roundNum(Math.abs(m.footY.px - refMeasure.footY), 1);
+      var fPct = refHDim > 0 ? roundNum((fDiff / refHDim) * 100, 1) : 0;
       var fStatus = fDiff <= 2 || fPct <= 4 ? "match" : fPct <= 10 ? "close" : "mismatch";
       items.push({
         id: "footY",
-        label: "발바닥 기준선 Y",
+        label: cellMeasured ? "발바닥 기준선 Y(셀)" : "발바닥 기준선 Y",
         aiText: m.footY.px + "px",
-        measuredText: real.footY + "px",
+        measuredText: refMeasure.footY + "px",
         status: fStatus,
         deltaText: "차이 " + fDiff + "px (" + fPct + "%)"
       });
     }
 
     // 5. Bounding box IoU
-    if (m.bbox && m.bbox.px && !real.bbox.empty) {
-      var realBox = { x: real.bbox.minX, y: real.bbox.minY, w: real.bbox.w, h: real.bbox.h };
+    if (m.bbox && m.bbox.px && !refMeasure.bbox.empty) {
+      var realBox = { x: refMeasure.bbox.minX, y: refMeasure.bbox.minY, w: refMeasure.bbox.w, h: refMeasure.bbox.h };
       var iou = computeBboxIoU(m.bbox.px, realBox);
       var bStatus = iou >= 75 ? "match" : iou >= 50 ? "close" : "mismatch";
       items.push({
         id: "bbox",
-        label: "캐릭터 영역(BBox)",
+        label: cellMeasured ? "캐릭터 영역(셀 BBox)" : "캐릭터 영역(BBox)",
         aiText: m.bbox.px.x + "," + m.bbox.px.y + " (" + m.bbox.px.w + "×" + m.bbox.px.h + ")",
         measuredText: realBox.x + "," + realBox.y + " (" + realBox.w + "×" + realBox.h + ")",
         status: bStatus,
@@ -1006,19 +1422,20 @@
       });
     }
 
-    // 6. Socket coordinate hit testing against actual RGBA pixels
+    // 6. Socket coordinate hit testing against actual foreground pixels + nearest-pixel snap
     var socketKeys = Object.keys(m.sockets || {});
     for (var i = 0; i < socketKeys.length; i++) {
       var sk = socketKeys[i];
       var sPt = m.sockets[sk].px;
-      var innerHit = rgba ? checkPixelHitRadius(rgba, width, height, sPt.x, sPt.y, 3) : { inBounds: false, hit: false };
+      var innerHit = rgba ? checkPixelHitRadius(rgba, width, height, sPt.x, sPt.y, 3, bgInfo) : { inBounds: false, hit: false };
       var edgeHit = !innerHit.hit && rgba && innerHit.inBounds
-        ? checkPixelHitRadius(rgba, width, height, sPt.x, sPt.y, 8)
+        ? checkPixelHitRadius(rgba, width, height, sPt.x, sPt.y, 8, bgInfo)
         : { hit: false };
 
       var sStatus;
       var sDelta;
       var sMeasured;
+      var snap = null;
       if (!innerHit.inBounds) {
         sStatus = "mismatch";
         sMeasured = "캔버스 범위 밖";
@@ -1037,26 +1454,71 @@
         sDelta = "허공에 찍혀 있음 — 좌표 보정 필요";
       }
 
+      if (!innerHit.hit && rgba) {
+        snap = findNearestForegroundPixel(rgba, width, height, sPt.x, sPt.y, {
+          bounds: m.coordSpace === "cell" ? activeCell : null,
+          bgInfo: bgInfo
+        });
+        if (snap) {
+          socketSnaps.push({
+            key: sk,
+            from: { x: sPt.x, y: sPt.y },
+            to: { x: snap.x, y: snap.y },
+            distPx: snap.distPx,
+            nx: snap.nx,
+            ny: snap.ny,
+            cellNx: snap.cellNx,
+            cellNy: snap.cellNy
+          });
+          var normHint = m.coordSpace === "cell" && snap.cellNx != null
+            ? " / 셀 norm(" + snap.cellNx + ", " + snap.cellNy + ")"
+            : " / norm(" + snap.nx + ", " + snap.ny + ")";
+          if (sStatus === "mismatch" && innerHit.inBounds) {
+            sDelta = "허공에 찍혀 있음 (" + snap.distPx + "px 이탈) — 추천 스냅 (" + snap.x + ", " + snap.y + ")px" + normHint;
+          } else {
+            sDelta += " · 추천 스냅 (" + snap.x + ", " + snap.y + ")px" + normHint;
+          }
+        }
+      }
+
       items.push({
         id: "socket:" + sk,
         label: "소켓 " + sk,
         aiText: "(" + sPt.x + ", " + sPt.y + ")px",
         measuredText: sMeasured,
         status: sStatus,
-        deltaText: sDelta
+        deltaText: sDelta,
+        snap: snap
       });
     }
 
-    // 7. Sheet column count
+    // 7. Sheet column & row count
     if (m.cols !== null && sheetReport && typeof sheetReport.cols === "number") {
       var cMatch = m.cols === sheetReport.cols;
+      var detColNote = sheetReport.detectedCols && sheetReport.detectedCols !== sheetReport.cols
+        ? " (자동 감지: " + sheetReport.detectedCols + "칸)"
+        : "";
       items.push({
         id: "grid",
         label: "시트 가로 칸 수",
         aiText: m.cols + "칸",
-        measuredText: sheetReport.cols + "칸 설정됨",
+        measuredText: sheetReport.cols + "칸 설정됨" + detColNote,
         status: cMatch ? "match" : "close",
         deltaText: cMatch ? "일치" : "칸 수 확인 필요"
+      });
+    }
+    if (m.rows !== null && sheetReport && typeof sheetReport.rows === "number") {
+      var rMatch = m.rows === sheetReport.rows;
+      var detRowNote = sheetReport.detectedRows && sheetReport.detectedRows !== sheetReport.rows
+        ? " (자동 감지: " + sheetReport.detectedRows + "행)"
+        : "";
+      items.push({
+        id: "gridRows",
+        label: "시트 세로 줄 수",
+        aiText: m.rows + "행",
+        measuredText: sheetReport.rows + "행 설정됨" + detRowNote,
+        status: rMatch ? "match" : "close",
+        deltaText: rMatch ? "일치" : "줄 수 확인 필요"
       });
     }
 
@@ -1124,20 +1586,65 @@
         mismatchCount: mismatchCount,
         infoCount: infoCount
       },
-      items: items
+      items: items,
+      resolvedCell: m.coordSpace === "cell" ? activeCell : null,
+      cellMeasured: cellMeasured,
+      socketSnaps: socketSnaps
     };
   }
 
-  function buildSampleAiMetricsJson(measured, sheetState) {
+  function buildSampleAiMetricsJson(measured, sheetState, rgba) {
     var m = measured || { width: 128, height: 128, bbox: { minX: 32, minY: 12, w: 64, h: 112 }, footY: 124, pivotX: 64, pivotY: 124, isTransparent: true, contrastRatio: null };
     var w = Math.max(1, m.width || 128);
     var h = Math.max(1, m.height || 128);
+    var ss = sheetState || {};
+    var cols = Math.max(1, Math.round(Number(ss.cols) || 1));
+    var rows = Math.max(1, Math.round(Number(ss.rows) || 1));
+    var isSheet = Boolean(ss.likelySheet && cols >= 2);
+
+    if (isSheet) {
+      var cw = w / cols;
+      var ch = h / rows;
+      var bgInfo = rgba ? detectOpaqueSolidBackground(rgba, w, h) : { isOpaqueSolidBg: false, bgColor: null };
+      var cm = rgba ? computeCellMeasuredTruth(rgba, w, h, { x: 0, y: 0, w: cw, h: ch }, bgInfo) : null;
+      var cb = cm && !cm.empty
+        ? { minX: cm.bbox.minX, minY: cm.bbox.minY, w: cm.bbox.w, h: cm.bbox.h }
+        : { minX: cw * 0.2, minY: ch * 0.08, w: cw * 0.6, h: ch * 0.86 };
+      var cFootY = cm && !cm.empty ? cm.footY : cb.minY + cb.h;
+      var cPivotX = cm && !cm.empty ? cm.pivotX : cb.minX + cb.w * 0.5;
+      var headPt = [roundNum((cb.minX + cb.w * 0.5) / cw, 3), roundNum((cb.minY + cb.h * 0.2) / ch, 3)];
+      var rarmPt = [roundNum((cb.minX + cb.w * 0.65) / cw, 3), roundNum((cb.minY + cb.h * 0.5) / ch, 3)];
+      return JSON.stringify({
+        width: w,
+        height: h,
+        cols: cols,
+        rows: rows,
+        fps: 8,
+        transparentBg: Boolean(m.isTransparent),
+        coordSpace: "cell",
+        referenceCell: [0, 0],
+        pivot: { x: roundNum(cPivotX / cw, 3), y: roundNum(cFootY / ch, 3) },
+        footY: roundNum(cFootY / ch, 3),
+        bbox: {
+          x: roundNum(cb.minX / cw, 3),
+          y: roundNum(cb.minY / ch, 3),
+          w: roundNum(cb.w / cw, 3),
+          h: roundNum(cb.h / ch, 3)
+        },
+        sockets: { head: headPt, rarm: rarmPt },
+        contrastRatio: m.contrastRatio != null ? m.contrastRatio : null,
+        notes: "실측 셀 [0,0] 기준 예시 수치 (원하는 AI 답변으로 덮어써서 대조하세요)"
+      }, null, 2);
+    }
+
     var b = m.bbox && !m.bbox.empty ? m.bbox : { minX: Math.round(w * 0.25), minY: Math.round(h * 0.1), w: Math.round(w * 0.5), h: Math.round(h * 0.85) };
     var sample = {
       width: w,
       height: h,
-      cols: sheetState && sheetState.cols ? sheetState.cols : 1,
+      cols: cols,
+      rows: rows,
       transparentBg: Boolean(m.isTransparent),
+      coordSpace: "sheet",
       pivot: { x: roundNum(m.pivotX / w, 2), y: roundNum(m.pivotY / h, 2) },
       footY: roundNum(m.footY / h, 2),
       bbox: {
@@ -1156,12 +1663,135 @@
     return JSON.stringify(sample, null, 2);
   }
 
-  function buildDiscrepancyFixPrompt(comparison, humanVerdict, humanNote, assetFilename) {
+  var HUMAN_PART_PRESETS = [
+    { id: "head", label: "머리(head)" },
+    { id: "face", label: "얼굴(face)" },
+    { id: "rarm", label: "오른팔(rarm)" },
+    { id: "larm", label: "왼팔(larm)" },
+    { id: "core", label: "등·코어(core)" },
+    { id: "legs", label: "다리(legs)" },
+    { id: "foot", label: "발바닥(foot)" },
+    { id: "equip", label: "장비·무기(equip)" }
+  ];
+
+  // 14 anatomical joints (viewer-left = character right for front-facing A-pose)
+  var HUMAN_JOINT_PRESETS = [
+    { id: "head", label: "머리", rx: 0.5, ry: 0.12 },
+    { id: "neck", label: "목", rx: 0.5, ry: 0.23 },
+    { id: "chest", label: "상체", rx: 0.5, ry: 0.36 },
+    { id: "hips", label: "골반", rx: 0.5, ry: 0.54 },
+    { id: "r_shoulder", label: "오른어깨", rx: 0.36, ry: 0.29 },
+    { id: "r_elbow", label: "오른팔꿈치", rx: 0.24, ry: 0.44 },
+    { id: "r_wrist", label: "오른손목", rx: 0.16, ry: 0.56 },
+    { id: "l_shoulder", label: "왼어깨", rx: 0.64, ry: 0.29 },
+    { id: "l_elbow", label: "왼팔꿈치", rx: 0.76, ry: 0.44 },
+    { id: "l_wrist", label: "왼손목", rx: 0.84, ry: 0.56 },
+    { id: "r_knee", label: "오른무릎", rx: 0.42, ry: 0.74 },
+    { id: "r_ankle", label: "오른발목", rx: 0.41, ry: 0.94 },
+    { id: "l_knee", label: "왼무릎", rx: 0.58, ry: 0.74 },
+    { id: "l_ankle", label: "왼발목", rx: 0.59, ry: 0.94 }
+  ];
+
+  var HUMAN_JOINT_LINKS = [
+    ["hips", "chest"],
+    ["chest", "neck"],
+    ["neck", "head"],
+    ["chest", "l_shoulder"],
+    ["l_shoulder", "l_elbow"],
+    ["l_elbow", "l_wrist"],
+    ["chest", "r_shoulder"],
+    ["r_shoulder", "r_elbow"],
+    ["r_elbow", "r_wrist"],
+    ["hips", "l_knee"],
+    ["l_knee", "l_ankle"],
+    ["hips", "r_knee"],
+    ["r_knee", "r_ankle"]
+  ];
+
+  function mapStagePointToAsset(stageX, stageY, stageRect, assetW, assetH) {
+    var sr = stageRect || {};
+    var aw = Number(assetW) || 0;
+    var ah = Number(assetH) || 0;
+    if (!sr.drawW || !sr.drawH || sr.drawW <= 0 || sr.drawH <= 0 || aw <= 0 || ah <= 0) {
+      return null;
+    }
+    var nx = (Number(stageX) - Number(sr.dx || 0)) / sr.drawW;
+    var ny = (Number(stageY) - Number(sr.dy || 0)) / sr.drawH;
+    nx = Math.max(0, Math.min(1, nx));
+    ny = Math.max(0, Math.min(1, ny));
+    return {
+      x: roundNum(nx * aw, 1),
+      y: roundNum(ny * ah, 1),
+      nx: roundNum(nx, 3),
+      ny: roundNum(ny, 3)
+    };
+  }
+
+  function mapStageBoxToAsset(x1, y1, x2, y2, stageRect, assetW, assetH) {
+    var p1 = mapStagePointToAsset(x1, y1, stageRect, assetW, assetH);
+    var p2 = mapStagePointToAsset(x2, y2, stageRect, assetW, assetH);
+    if (!p1 || !p2) return null;
+    var aw = Number(assetW) || 1;
+    var ah = Number(assetH) || 1;
+    var minX = roundNum(Math.min(p1.x, p2.x), 1);
+    var minY = roundNum(Math.min(p1.y, p2.y), 1);
+    var maxX = roundNum(Math.max(p1.x, p2.x), 1);
+    var maxY = roundNum(Math.max(p1.y, p2.y), 1);
+    var w = roundNum(maxX - minX, 1);
+    var h = roundNum(maxY - minY, 1);
+    if (w < 2 || h < 2) return null;
+    return {
+      x: minX,
+      y: minY,
+      w: w,
+      h: h,
+      nx: roundNum(minX / aw, 3),
+      ny: roundNum(minY / ah, 3),
+      nw: roundNum(w / aw, 3),
+      nh: roundNum(h / ah, 3)
+    };
+  }
+
+  function buildStandardJointTemplate(bbox, assetW, assetH) {
+    var aw = Math.max(1, Number(assetW) || 128);
+    var ah = Math.max(1, Number(assetH) || 128);
+    var hasBox = bbox && !bbox.empty && bbox.w > 0 && bbox.h > 0;
+    var bx = hasBox ? bbox.minX : aw * 0.2;
+    var by = hasBox ? bbox.minY : ah * 0.08;
+    var bw = hasBox ? bbox.w : aw * 0.6;
+    var bh = hasBox ? bbox.h : ah * 0.84;
+    var out = [];
+    for (var i = 0; i < HUMAN_JOINT_PRESETS.length; i++) {
+      var jp = HUMAN_JOINT_PRESETS[i];
+      var px = roundNum(Math.max(0, Math.min(aw, bx + bw * jp.rx)), 1);
+      var py = roundNum(Math.max(0, Math.min(ah, by + bh * jp.ry)), 1);
+      out.push({
+        kind: "joint",
+        jointId: jp.id,
+        label: jp.label,
+        x: px,
+        y: py,
+        nx: roundNum(px / aw, 3),
+        ny: roundNum(py / ah, 3)
+      });
+    }
+    return out;
+  }
+
+  function buildDiscrepancyFixPrompt(comparison, humanVerdict, humanNote, assetFilename, humanAnnotations, assetDims, lockCtx) {
     var safeFile = sanitizeText(assetFilename || "asset.png") || "asset.png";
     var safeNote = sanitizeText(humanNote || "");
+    var lc = lockCtx || {};
     var items = (comparison && Array.isArray(comparison.items) ? comparison.items : []).filter(function (it) {
       return it.status === "mismatch" || it.status === "close";
     });
+    var socketSnaps = comparison && Array.isArray(comparison.socketSnaps) ? comparison.socketSnaps : [];
+    var list = Array.isArray(humanAnnotations) ? humanAnnotations : [];
+    var joints = list.filter(function (a) { return a && a.kind === "joint"; });
+    var points = list.filter(function (a) { return a && a.kind === "point"; });
+    var boxes = list.filter(function (a) { return a && a.kind === "box"; });
+    var hasAiCmp = Boolean(comparison && Array.isArray(comparison.items) && comparison.items.length > 0);
+    var isStandalone = !hasAiCmp && (joints.length > 0 || points.length > 0 || boxes.length > 0 || Boolean(safeNote));
 
     var verdictText = humanVerdict === "pass"
       ? "일치함 (참고 기록)"
@@ -1169,14 +1799,33 @@
         ? "어긋남 · 수정 필요"
         : items.some(function (it) { return it.status === "mismatch"; })
           ? "자동 대조 불일치 감지"
-          : "미세 차이 보정 권장";
+          : items.length > 0
+            ? "미세 차이 보정 권장"
+            : "사람 직접 표기 전달";
 
+    var activeSpace = lc.coordSpace || (comparison && comparison.resolvedCell ? "cell" : "sheet");
     var lines = [
-      "[AI 수치 판단 vs 실제 픽셀 대조 수정 요청]",
-      "- 대상 파일: " + safeFile,
-      "- 검수 판정: " + verdictText,
-      ""
+      isStandalone ? "[사람 부위·관절 표기 전달 요청]" : "[AI 수치 판단 vs 실제 픽셀 대조 수정 요청]",
+      "",
+      "[의도 잠금 헤더 · Intent-Lock]",
+      "- 대상 파일: " + safeFile
     ];
+    if (assetDims && assetDims.width > 0 && assetDims.height > 0) {
+      lines.push("- 실측 해상도: " + assetDims.width + "×" + assetDims.height + "px");
+    }
+    if (typeof lc.isTransparent === "boolean") {
+      lines.push("- 배경 상태: " + (lc.isTransparent ? "투명 배경(RGBA)" : "불투명 배경(누끼 전)"));
+    }
+    if (lc.cols && lc.rows && (lc.cols > 1 || lc.rows > 1 || lc.likelySheet)) {
+      lines.push("- 시트 격자: " + lc.cols + "열 × " + lc.rows + "행");
+    }
+    lines.push("- 좌표계 기준(coordSpace): " + activeSpace + (comparison && comparison.resolvedCell ? " (셀 [" + comparison.resolvedCell.col + ", " + comparison.resolvedCell.row + "])" : ""));
+    if (lc.characterRole === "customizable") {
+      lines.push("- 캐릭터 유형: 장비·복장 교체형 (플레이어블)");
+    } else if (lc.characterRole === "fixed") {
+      lines.push("- 캐릭터 유형: 고정 외형 (적군·NPC)");
+    }
+    lines.push("- 검수 판정: " + verdictText, "");
 
     if (items.length > 0) {
       lines.push("[보정이 필요한 항목]");
@@ -1187,18 +1836,108 @@
       lines.push("");
     }
 
+    if (socketSnaps.length > 0) {
+      var snapPayload = { coordSpace: activeSpace, sockets: {} };
+      lines.push("[추천 소켓 실픽셀 스냅 좌표]");
+      for (var si = 0; si < socketSnaps.length; si++) {
+        var sn = socketSnaps[si];
+        var useCellNorm = activeSpace === "cell" && sn.cellNx != null && sn.cellNy != null;
+        var normPair = useCellNorm ? [sn.cellNx, sn.cellNy] : [sn.nx, sn.ny];
+        snapPayload.sockets[sn.key] = normPair;
+        lines.push("- " + sn.key + ": (" + sn.from.x + ", " + sn.from.y + ")px → 추천 (" + sn.to.x + ", " + sn.to.y + ")px (이동 " + sn.distPx + "px, norm " + normPair[0] + ", " + normPair[1] + ")");
+      }
+      lines.push("```json");
+      lines.push(JSON.stringify(snapPayload));
+      lines.push("```");
+      lines.push("");
+    }
+
+    if (joints.length > 0) {
+      lines.push("[사람이 직접 표시한 관절 위치]");
+      for (var ji = 0; ji < joints.length; ji++) {
+        var j = joints[ji];
+        var jLabel = sanitizeText(j.label || j.jointId || "관절");
+        lines.push("- " + jLabel + "(" + sanitizeText(j.jointId || "joint") + "): 픽셀 (" + j.x + ", " + j.y + ")px / 정규화 (" + j.nx + ", " + j.ny + ")");
+      }
+      lines.push("");
+    }
+
+    if (points.length > 0 || boxes.length > 0) {
+      lines.push("[사람이 직접 찍은 부위·영역 표기]");
+      for (var pi = 0; pi < points.length; pi++) {
+        var pt = points[pi];
+        var pLabel = sanitizeText(pt.label || "부위");
+        lines.push("- [점] " + pLabel + ": 픽셀 (" + pt.x + ", " + pt.y + ")px / 정규화 (" + pt.nx + ", " + pt.ny + ")");
+      }
+      for (var bi = 0; bi < boxes.length; bi++) {
+        var bx = boxes[bi];
+        var bLabel = sanitizeText(bx.label || "영역");
+        lines.push("- [박스] " + bLabel + ": 픽셀 x=" + bx.x + ", y=" + bx.y + ", " + bx.w + "×" + bx.h + "px / 정규화 (" + bx.nx + ", " + bx.ny + ", " + bx.nw + "×" + bx.nh + ")");
+      }
+      lines.push("");
+    }
+
+    if (joints.length > 0 || points.length > 0 || boxes.length > 0) {
+      var placedJointIds = {};
+      var jsonJoints = {};
+      for (var jj = 0; jj < joints.length; jj++) {
+        var jItem = joints[jj];
+        var jid = sanitizeText(jItem.jointId || ("joint_" + (jj + 1)));
+        placedJointIds[jid] = true;
+        jsonJoints[jid] = {
+          label: sanitizeText(jItem.label || jid),
+          px: [jItem.x, jItem.y],
+          norm: [jItem.nx, jItem.ny]
+        };
+      }
+      var activeLinks = HUMAN_JOINT_LINKS.filter(function (pair) {
+        return Boolean(placedJointIds[pair[0]] && placedJointIds[pair[1]]);
+      });
+      var payloadObj = {};
+      if (joints.length > 0) {
+        payloadObj.joints = jsonJoints;
+        if (activeLinks.length > 0) payloadObj.jointLinks = activeLinks;
+      }
+      if (points.length > 0) {
+        payloadObj.points = points.map(function (pt) {
+          return { label: sanitizeText(pt.label || "부위"), px: [pt.x, pt.y], norm: [pt.nx, pt.ny] };
+        });
+      }
+      if (boxes.length > 0) {
+        payloadObj.boxes = boxes.map(function (bx) {
+          return { label: sanitizeText(bx.label || "영역"), px: [bx.x, bx.y, bx.w, bx.h], norm: [bx.nx, bx.ny, bx.nw, bx.nh] };
+        });
+      }
+      lines.push("[사람 표기 좌표 JSON]");
+      lines.push("```json");
+      lines.push(JSON.stringify(payloadObj));
+      lines.push("```");
+      lines.push("");
+    }
+
     if (safeNote) {
       lines.push("[사람 육안 메모]");
       lines.push(safeNote);
       lines.push("");
     }
 
-    lines.push(
-      "[수정 지시]",
-      "1. 위 불일치·미세 차이 항목을 실제 픽셀 측정값에 맞춰 좌표·피벗·영역·설정값을 다시 보정해 줘.",
-      "2. 추정치로 덮어쓰지 말고 실제 이미지 픽셀 기준으로 계산한 새 JSON 수치를 함께 알려 줘.",
-      "3. 적용 후 전후 스크린샷을 비교해 눈으로 확인한 뒤 결과를 보고해 줘."
-    );
+    if (isStandalone) {
+      lines.push(
+        "[적용 지시]",
+        "1. 적용 전 대상 파일·실해상도·좌표계(coordSpace)를 3줄로 복창하고, 다르면 멈추고 확인을 요청해 줘.",
+        "2. 위 [사람 표기 좌표 JSON]에 표시된 관절·부위 점·영역 박스를 기준 좌표로 삼아 소켓·리깅·부분 수정 범위를 맞춰 줘.",
+        "3. 표기와 다른 위치로 임의 이동하지 말고, 변경이 필요하면 사유와 함께 새 좌표를 먼저 알려 줘.",
+        "4. 적용 후 전후 스크린샷을 비교해 눈으로 확인한 뒤 결과를 보고해 줘."
+      );
+    } else {
+      lines.push(
+        "[수정 지시]",
+        "1. 적용 전 대상 파일·실해상도·좌표계(coordSpace)를 3줄로 복창하고, 다르면 멈추고 확인을 요청해 줘.",
+        "2. 위 불일치·미세 차이 항목과 추천 스냅 좌표·사람 표기 좌표를 기준으로 좌표·관절·피벗·영역·설정값을 다시 보정해 줘.",
+        "3. 추정치로 덮어쓰지 말고 실제 이미지 픽셀 기준으로 계산한 새 JSON 수치를 함께 알려 줘.",
+        "4. 적용 후 전후 스크린샷을 비교해 눈으로 확인한 뒤 결과를 보고해 줘."
+      );
+    }
 
     return lines.join("\n");
   }
@@ -1221,14 +1960,187 @@
     return { cols: 6, rows: 1, likelySheet: false };
   }
 
+  function detectOpaqueSolidBackground(rgba, width, height) {
+    if (!rgba || width < 2 || height < 2) {
+      return { isOpaqueSolidBg: false, bgColor: null };
+    }
+    var borderTotal = 0;
+    var borderTrans = 0;
+    var stepX = Math.max(1, Math.floor(width / 80));
+    var stepY = Math.max(1, Math.floor(height / 80));
+    for (var x = 0; x < width; x += stepX) {
+      borderTotal += 2;
+      if (rgba[x * 4 + 3] < 16) borderTrans += 1;
+      if (rgba[((height - 1) * width + x) * 4 + 3] < 16) borderTrans += 1;
+    }
+    for (var y = 0; y < height; y += stepY) {
+      borderTotal += 2;
+      if (rgba[(y * width) * 4 + 3] < 16) borderTrans += 1;
+      if (rgba[(y * width + (width - 1)) * 4 + 3] < 16) borderTrans += 1;
+    }
+    var transRatio = borderTotal > 0 ? borderTrans / borderTotal : 0;
+    if (transRatio >= 0.5) {
+      return { isOpaqueSolidBg: false, bgColor: null };
+    }
+
+    var coords = [
+      [0, 0],
+      [width - 1, 0],
+      [0, height - 1],
+      [width - 1, height - 1]
+    ];
+    var sumR = 0;
+    var sumG = 0;
+    var sumB = 0;
+    var minR = 255; var maxR = 0;
+    var minG = 255; var maxG = 0;
+    var minB = 255; var maxB = 0;
+    for (var i = 0; i < coords.length; i++) {
+      var o = (coords[i][1] * width + coords[i][0]) * 4;
+      if (rgba[o + 3] < 240) {
+        return { isOpaqueSolidBg: false, bgColor: null };
+      }
+      var r = rgba[o];
+      var g = rgba[o + 1];
+      var b = rgba[o + 2];
+      sumR += r; sumG += g; sumB += b;
+      if (r < minR) minR = r; if (r > maxR) maxR = r;
+      if (g < minG) minG = g; if (g > maxG) maxG = g;
+      if (b < minB) minB = b; if (b > maxB) maxB = b;
+    }
+    var spread = Math.max(maxR - minR, maxG - minG, maxB - minB);
+    if (spread > 32) {
+      return { isOpaqueSolidBg: false, bgColor: null };
+    }
+    return {
+      isOpaqueSolidBg: true,
+      bgColor: {
+        r: Math.round(sumR / 4),
+        g: Math.round(sumG / 4),
+        b: Math.round(sumB / 4)
+      }
+    };
+  }
+
+  function extractOccupiedRuns(hist, crossLen) {
+    var occThresh = Math.max(2, Math.floor(crossLen * 0.008));
+    var occ = new Array(hist.length);
+    for (var i = 0; i < hist.length; i++) {
+      occ[i] = hist[i] >= occThresh;
+    }
+    // Bridge 1-bin gaps inside a character silhouette
+    for (var g = 1; g < occ.length - 1; g++) {
+      if (!occ[g] && occ[g - 1] && occ[g + 1]) occ[g] = true;
+    }
+    var runs = [];
+    var start = -1;
+    for (var k = 0; k < occ.length; k++) {
+      if (occ[k] && start === -1) {
+        start = k;
+      } else if (!occ[k] && start !== -1) {
+        var len = k - start;
+        if (len >= 2) runs.push({ start: start, end: k - 1, len: len });
+        start = -1;
+      }
+    }
+    if (start !== -1 && (occ.length - start) >= 2) {
+      runs.push({ start: start, end: occ.length - 1, len: occ.length - start });
+    }
+    return runs;
+  }
+
+  function filterMajorRuns(runs, minRatio) {
+    if (runs.length <= 1) return runs;
+    var maxLen = 0;
+    for (var i = 0; i < runs.length; i++) {
+      if (runs[i].len > maxLen) maxLen = runs[i].len;
+    }
+    var minLen = maxLen * minRatio;
+    var out = [];
+    for (var j = 0; j < runs.length; j++) {
+      if (runs[j].len >= minLen) out.push(runs[j]);
+    }
+    return out;
+  }
+
+  function detectSpriteSheetGrid(rgba, width, height) {
+    var w = Number(width) || 0;
+    var h = Number(height) || 0;
+    var bgInfo = detectOpaqueSolidBackground(rgba, w, h);
+    var fallback = suggestSheetGrid(w, h);
+    if (!rgba || w < 16 || h < 16) {
+      return {
+        cols: fallback.cols,
+        rows: fallback.rows,
+        likelySheet: fallback.likelySheet,
+        method: fallback.likelySheet ? "aspect" : "none",
+        isOpaqueSolidBg: bgInfo.isOpaqueSolidBg,
+        bgColor: bgInfo.bgColor
+      };
+    }
+
+    var step = Math.max(1, Math.floor(Math.max(w, h) / 600));
+    var sw = Math.max(1, Math.floor(w / step));
+    var sh = Math.max(1, Math.floor(h / step));
+    var xHist = new Int32Array(sw);
+    var yHist = new Int32Array(sh);
+    var useColor = bgInfo.isOpaqueSolidBg && Boolean(bgInfo.bgColor);
+    var br = useColor ? bgInfo.bgColor.r : 0;
+    var bg = useColor ? bgInfo.bgColor.g : 0;
+    var bb = useColor ? bgInfo.bgColor.b : 0;
+
+    for (var sy = 0; sy < sh; sy++) {
+      var gy = sy * step;
+      var rowOff = gy * w;
+      for (var sx = 0; sx < sw; sx++) {
+        var o = (rowOff + sx * step) * 4;
+        var isFg = useColor
+          ? Math.max(Math.abs(rgba[o] - br), Math.abs(rgba[o + 1] - bg), Math.abs(rgba[o + 2] - bb)) > 26
+          : rgba[o + 3] >= 16;
+        if (isFg) {
+          xHist[sx] += 1;
+          yHist[sy] += 1;
+        }
+      }
+    }
+
+    var xRuns = filterMajorRuns(extractOccupiedRuns(xHist, sh), 0.25);
+    var yRuns = filterMajorRuns(extractOccupiedRuns(yHist, sw), 0.35);
+
+    if (xRuns.length >= 2 && xRuns.length <= 16 && yRuns.length >= 1 && yRuns.length <= 12) {
+      return {
+        cols: xRuns.length,
+        rows: yRuns.length,
+        likelySheet: true,
+        method: "projection",
+        isOpaqueSolidBg: bgInfo.isOpaqueSolidBg,
+        bgColor: bgInfo.bgColor
+      };
+    }
+
+    return {
+      cols: fallback.cols,
+      rows: fallback.rows,
+      likelySheet: fallback.likelySheet,
+      method: fallback.likelySheet ? "aspect" : "none",
+      isOpaqueSolidBg: bgInfo.isOpaqueSolidBg,
+      bgColor: bgInfo.bgColor
+    };
+  }
+
   function analyzeSpriteSheet(rgba, width, height, options) {
     var opts = options || {};
     var cols = Math.max(2, Math.min(16, Math.round(Number(opts.cols) || 6)));
-    var rows = Math.max(1, Math.min(8, Math.round(Number(opts.rows) || 1)));
+    var rows = Math.max(1, Math.min(12, Math.round(Number(opts.rows) || 1)));
     var rowIndex = Math.max(0, Math.min(rows - 1, Math.round(Number(opts.rowIndex) || 0)));
     var cellW = Math.floor(width / cols);
     var cellH = Math.floor(height / rows);
     var yStart = rowIndex * cellH;
+    var bgInfo = detectOpaqueSolidBackground(rgba, width, height);
+    var usedColorMask = bgInfo.isOpaqueSolidBg && Boolean(bgInfo.bgColor);
+    var br = usedColorMask ? bgInfo.bgColor.r : 0;
+    var bg = usedColorMask ? bgInfo.bgColor.g : 0;
+    var bb = usedColorMask ? bgInfo.bgColor.b : 0;
 
     var frames = [];
     var nonEmpty = [];
@@ -1250,8 +2162,11 @@
         for (var lx = 0; lx < cellW; lx++) {
           var gx = xStart + lx;
           if (gx >= width) break;
-          var a = rgba[(gy * width + gx) * 4 + 3];
-          if (a >= 16) {
+          var o = (gy * width + gx) * 4;
+          var isFg = usedColorMask
+            ? Math.max(Math.abs(rgba[o] - br), Math.abs(rgba[o + 1] - bg), Math.abs(rgba[o + 2] - bb)) > 26
+            : rgba[o + 3] >= 16;
+          if (isFg) {
             if (lx < minX) minX = lx;
             if (lx > maxX) maxX = lx;
             if (ly < minY) minY = ly;
@@ -1295,6 +2210,9 @@
       covCheck = { id: "cell_coverage", title: "칸 채움", status: "warn", metric: nonEmpty.length + " / " + cols + "칸", detail: "빈 칸이 " + emptyCount + "개 있어요. 칸 수(cols) 설정이 실제 시트와 맞는지 확인하세요." };
     } else {
       covCheck = { id: "cell_coverage", title: "칸 채움", status: "pass", metric: cols + " / " + cols + "칸", detail: "모든 칸에 프레임 내용이 들어 있어요." };
+    }
+    if (usedColorMask) {
+      covCheck.detail += " (원본 배경이 불투명 단색이라 배경색 기준으로 측정했어요 — 게임 투입 전 에셋 가공 탭에서 누끼 처리 권장)";
     }
 
     var heightCheck;
@@ -1345,6 +2263,7 @@
       rowIndex: rowIndex,
       cellW: cellW,
       cellH: cellH,
+      usedColorMask: usedColorMask,
       frames: frames,
       checks: checks,
       overall: summarizeOverall(checks)
@@ -1353,6 +2272,10 @@
 
   return {
     AI_METRICS_REQUEST_PROMPT: AI_METRICS_REQUEST_PROMPT,
+    buildAiMetricsRequestPrompt: buildAiMetricsRequestPrompt,
+    HUMAN_PART_PRESETS: HUMAN_PART_PRESETS,
+    HUMAN_JOINT_PRESETS: HUMAN_JOINT_PRESETS,
+    HUMAN_JOINT_LINKS: HUMAN_JOINT_LINKS,
     parseHexColor: parseHexColor,
     relativeLuminance: relativeLuminance,
     contrastRatioRgb: contrastRatioRgb,
@@ -1360,10 +2283,16 @@
     detectEnclosedTransparentHoles: detectEnclosedTransparentHoles,
     analyzeProcessedAsset: analyzeProcessedAsset,
     parseAiMetricsText: parseAiMetricsText,
+    computeCellMeasuredTruth: computeCellMeasuredTruth,
+    findNearestForegroundPixel: findNearestForegroundPixel,
     compareAiMetricsWithAsset: compareAiMetricsWithAsset,
     buildSampleAiMetricsJson: buildSampleAiMetricsJson,
+    mapStagePointToAsset: mapStagePointToAsset,
+    mapStageBoxToAsset: mapStageBoxToAsset,
+    buildStandardJointTemplate: buildStandardJointTemplate,
     buildDiscrepancyFixPrompt: buildDiscrepancyFixPrompt,
     suggestSheetGrid: suggestSheetGrid,
+    detectSpriteSheetGrid: detectSpriteSheetGrid,
     analyzeSpriteSheet: analyzeSpriteSheet
   };
 });
