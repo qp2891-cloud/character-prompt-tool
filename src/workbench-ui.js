@@ -42,6 +42,20 @@
     cpList: $("wb-cp-list"),
     wbToast: $("wb-toast"),
 
+    // v1.1 Sharding & Evidence Gate
+    shardModeSharded: $("wb-shard-mode-sharded"),
+    shardModeFull: $("wb-shard-mode-full"),
+    shardBadge: $("wb-shard-badge"),
+    evBadge: $("wb-ev-badge"),
+    shardEntity: $("wb-shard-entity"),
+    shardCopyBtn: $("wb-shard-copy-btn"),
+    shardExportBtn: $("wb-shard-export-btn"),
+    gateBanner: $("wb-gate-banner"),
+    gateText: $("wb-gate-text"),
+    gateOverrideReason: $("wb-gate-override-reason"),
+    gateOverrideBtn: $("wb-gate-override-btn"),
+    gateDismissBtn: $("wb-gate-dismiss-btn"),
+
     // Station tabs
     stationNav: $("wb-station-nav"),
     stationBtns: {},
@@ -160,9 +174,12 @@
     el.wbToast.className = "inline-notice wb-toast" + (kind ? " is-" + kind : "");
   }
 
-  function downloadJsonFile(filename, content) {
+  var pendingGateStation = null;
+  var pendingGateTargetStatus = null;
+
+  function downloadTextFile(filename, content, mime) {
     try {
-      var blob = new Blob([content], { type: "application/json;charset=utf-8" });
+      var blob = new Blob([content], { type: (mime || "text/plain") + ";charset=utf-8" });
       var url = URL.createObjectURL(blob);
       var a = document.createElement("a");
       a.href = url;
@@ -175,6 +192,10 @@
     } catch (_err) {
       return false;
     }
+  }
+
+  function downloadJsonFile(filename, content) {
+    return downloadTextFile(filename, content, "application/json");
   }
 
   function copyText(text, okMsg, fallbackEl) {
@@ -351,6 +372,20 @@
     }
   }
 
+  function decorateWithShardingContext(stationId, basePrompt) {
+    var mode = (project.sharding && project.sharding.mode === "full") ? "full" : "sharded";
+    if (mode === "full") {
+      return basePrompt + "\n\n[전체 스펙 모드 — project.json 전문]\n" + JSON.stringify(project, null, 2);
+    }
+    var entityId = el.shardEntity ? el.shardEntity.value.trim() : "";
+    var sh = I.compileShardedPrompt(project, {
+      stationId: stationId,
+      entityId: entityId,
+      mode: "sharded"
+    });
+    return basePrompt + "\n\n[샤딩 발주 모드 적용: 타 스테이션 제외 · 절감 " + sh.savedPercent + "% (" + sh.shardFilename + ")]";
+  }
+
   function renderDesignView() {
     var m = project.meta;
     var d = project.stations.design;
@@ -365,7 +400,7 @@
     if (el.dNonGoals && document.activeElement !== el.dNonGoals) el.dNonGoals.value = (d.nonGoals || []).join("\n");
     if (el.dAiInput && document.activeElement !== el.dAiInput) el.dAiInput.value = d.aiResultText || "";
     if (el.dStatusSel) el.dStatusSel.value = project.stationStatus.design;
-    if (el.dPrompt) el.dPrompt.value = I.buildDesignPrompt(project);
+    if (el.dPrompt) el.dPrompt.value = decorateWithShardingContext("design", I.buildDesignPrompt(project));
     renderReportBlock(el.dReport, d.lastReport, el.dFixBox, el.dFixOutput, "1단계 · 기획/설계 보정");
   }
 
@@ -377,7 +412,7 @@
     if (el.lPureRule && document.activeElement !== el.lPureRule) el.lPureRule.value = l.pureLogicRule || "";
     if (el.lAiInput && document.activeElement !== el.lAiInput) el.lAiInput.value = l.aiResultText || "";
     if (el.lStatusSel) el.lStatusSel.value = project.stationStatus.logic;
-    if (el.lPrompt) el.lPrompt.value = I.buildLogicPrompt(project);
+    if (el.lPrompt) el.lPrompt.value = decorateWithShardingContext("logic", I.buildLogicPrompt(project));
     renderReportBlock(el.lReport, l.lastReport, el.lFixBox, el.lFixOutput, "3단계 · 시스템/로직 보정");
   }
 
@@ -389,7 +424,7 @@
     if (el.wDialogues && document.activeElement !== el.wDialogues) el.wDialogues.value = w.dialogueSummary || "";
     if (el.wAiInput && document.activeElement !== el.wAiInput) el.wAiInput.value = w.aiResultText || "";
     if (el.wStatusSel) el.wStatusSel.value = project.stationStatus.world;
-    if (el.wPrompt) el.wPrompt.value = I.buildWorldPrompt(project);
+    if (el.wPrompt) el.wPrompt.value = decorateWithShardingContext("world", I.buildWorldPrompt(project));
     renderReportBlock(el.wReport, w.lastReport, el.wFixBox, el.wFixOutput, "4단계 · 레벨/콘텐츠 보정");
   }
 
@@ -462,7 +497,7 @@
       });
     }
     if (el.rPrompt) {
-      el.rPrompt.value = I.buildReleasePrompt(project, bundle);
+      el.rPrompt.value = decorateWithShardingContext("release", I.buildReleasePrompt(project, bundle));
     }
   }
 
@@ -535,9 +570,105 @@
     });
   }
 
+  function getCurrentShardResult() {
+    var mode = (project.sharding && project.sharding.mode === "full") ? "full" : "sharded";
+    var entityId = el.shardEntity ? el.shardEntity.value.trim() : "";
+    return I.compileShardedPrompt(project, {
+      stationId: project.activeStation,
+      entityId: entityId,
+      mode: mode
+    });
+  }
+
+  function renderShardingBar() {
+    var res = getCurrentShardResult();
+    var isSharded = res.mode === "sharded";
+    if (el.shardModeSharded) {
+      el.shardModeSharded.classList.toggle("is-active", isSharded);
+      el.shardModeSharded.setAttribute("aria-pressed", String(isSharded));
+    }
+    if (el.shardModeFull) {
+      el.shardModeFull.classList.toggle("is-active", !isSharded);
+      el.shardModeFull.setAttribute("aria-pressed", String(!isSharded));
+    }
+    if (el.shardBadge) {
+      el.shardBadge.textContent = isSharded
+        ? ("절감 " + res.savedPercent + "% (" + res.shardChars + " / " + res.fullChars + "자)")
+        : ("전체 " + res.fullChars + "자");
+    }
+    if (el.evBadge) {
+      var evList = (project.evidence && Array.isArray(project.evidence[project.activeStation]))
+        ? project.evidence[project.activeStation]
+        : [];
+      var passCount = evList.filter(function (e) { return e && (e.result === "PASS" || e.result === "OVERRIDE"); }).length;
+      el.evBadge.textContent = "증거 " + passCount + "건";
+    }
+  }
+
+  function showGateBanner(stationId, targetStatus, gate) {
+    pendingGateStation = stationId;
+    pendingGateTargetStatus = targetStatus;
+    if (!el.gateBanner || !el.gateText) return;
+    var lines = ["[VERIFIED 승격 차단 · " + M.getStationMeta(stationId).shortLabel + "] " + gate.reasons.join(" / ")];
+    if (gate.conflicts && gate.conflicts.length > 0) {
+      gate.conflicts.slice(0, 3).forEach(function (c) {
+        lines.push("· 충돌 키워드 '" + c.keyword + "' (" + c.path + "): " + c.snippet);
+      });
+    }
+    el.gateText.textContent = lines.join("\n");
+    el.gateBanner.hidden = false;
+  }
+
+  function hideGateBanner() {
+    pendingGateStation = null;
+    pendingGateTargetStatus = null;
+    if (el.gateBanner) el.gateBanner.hidden = true;
+    if (el.gateOverrideReason) el.gateOverrideReason.value = "";
+  }
+
+  function requestStatusChange(stationId, nextStatus, selectEl) {
+    if (nextStatus === "VERIFIED" || nextStatus === "LOCKED") {
+      var gate = V.evaluateVerificationGate(project, stationId, {});
+      if (!gate.allowed) {
+        if (selectEl) selectEl.value = project.stationStatus[stationId];
+        showGateBanner(stationId, nextStatus, gate);
+        showToast("증거 부족 또는 Non-Goals 충돌로 VERIFIED 승격이 차단되었어요.", "error");
+        return false;
+      }
+    }
+    hideGateBanner();
+    project.stationStatus[stationId] = nextStatus;
+    markDirty();
+    renderStationNav();
+    renderReleaseView();
+    renderShardingBar();
+    return true;
+  }
+
+  function appendNonGoalIssues(report, textToScan) {
+    var nonGoals = (project.stations && project.stations.design && Array.isArray(project.stations.design.nonGoals))
+      ? project.stations.design.nonGoals
+      : [];
+    var ng = V.scanNonGoalConflicts(textToScan, nonGoals);
+    if (!ng.ok) {
+      ng.conflicts.forEach(function (c) {
+        report.issues.push({
+          severity: "error",
+          code: "NON_GOAL_CONFLICT",
+          message: "기각 결정(Non-Goals) 충돌: '" + c.keyword + "' (" + c.path + ")"
+        });
+        report.errorCount++;
+      });
+      report.ok = false;
+      report.status = "FAIL";
+    }
+    return ng;
+  }
+
   function renderAll() {
     renderSaveStatus();
     renderStationNav();
+    renderShardingBar();
     if (el.assetCategorySelect) el.assetCategorySelect.value = project.stations.assets.assetCategory;
     if (el.aStatusSel) el.aStatusSel.value = project.stationStatus.assets;
     renderRegistryList();
@@ -581,7 +712,9 @@
   function setStation(stationId) {
     var id = M.STATION_IDS.indexOf(stationId) !== -1 ? stationId : "assets";
     project.activeStation = id;
+    hideGateBanner();
     renderStationNav();
+    renderShardingBar();
     if (id === "qa") renderQaView();
     if (id === "release") renderReleaseView();
   }
@@ -744,7 +877,76 @@
       });
     }
 
-    // Status selectors
+    function refreshShardedPrompts() {
+      renderShardingBar();
+      renderDesignView();
+      renderLogicPromptAndView();
+      renderWorldPromptAndView();
+      renderReleaseView();
+    }
+
+    // v1.1 Sharding bar & gate override controls
+    if (el.shardModeSharded) {
+      el.shardModeSharded.addEventListener("click", function () {
+        project.sharding = project.sharding || {};
+        project.sharding.mode = "sharded";
+        markDirty();
+        refreshShardedPrompts();
+      });
+    }
+    if (el.shardModeFull) {
+      el.shardModeFull.addEventListener("click", function () {
+        project.sharding = project.sharding || {};
+        project.sharding.mode = "full";
+        markDirty();
+        refreshShardedPrompts();
+      });
+    }
+    if (el.shardEntity) {
+      el.shardEntity.addEventListener("input", refreshShardedPrompts);
+    }
+    if (el.shardCopyBtn) {
+      el.shardCopyBtn.addEventListener("click", function () {
+        var res = getCurrentShardResult();
+        copyText(res.shardContent, "작업 샤드(" + res.shardFilename + ")를 복사했어요.", null);
+      });
+    }
+    if (el.shardExportBtn) {
+      el.shardExportBtn.addEventListener("click", function () {
+        var res = getCurrentShardResult();
+        downloadTextFile(res.shardFilename, res.shardContent, "text/markdown");
+        showToast(res.shardFilename + " 파일을 내보냈어요 (절감 " + res.savedPercent + "%).", "ok");
+      });
+    }
+    if (el.gateDismissBtn) {
+      el.gateDismissBtn.addEventListener("click", hideGateBanner);
+    }
+    if (el.gateOverrideBtn) {
+      el.gateOverrideBtn.addEventListener("click", function () {
+        if (!pendingGateStation || !pendingGateTargetStatus) return;
+        var reason = el.gateOverrideReason ? el.gateOverrideReason.value.trim() : "";
+        if (reason.length < 2) {
+          showToast("강제 예외 승인(Override) 사유를 2자 이상 입력해 주세요.", "warn");
+          return;
+        }
+        var gate = V.evaluateVerificationGate(project, pendingGateStation, { overrideReason: reason });
+        if (gate.allowed) {
+          V.recordEvidence(project, pendingGateStation, {
+            type: "manual_override",
+            summary: "강제 예외 승인: " + reason,
+            result: "OVERRIDE",
+            overrideReason: reason
+          });
+          project.stationStatus[pendingGateStation] = pendingGateTargetStatus;
+          hideGateBanner();
+          markDirty();
+          renderAll();
+          showToast("강제 예외 승인(Override) 사유를 기록하고 상태를 전환했어요.", "warn");
+        }
+      });
+    }
+
+    // Status selectors (gated by Evidence + Non-Goal guard in v1.1)
     [
       [el.dStatusSel, "design"],
       [el.aStatusSel, "assets"],
@@ -755,10 +957,7 @@
     ].forEach(function (pair) {
       if (!pair[0]) return;
       pair[0].addEventListener("change", function () {
-        project.stationStatus[pair[1]] = pair[0].value;
-        markDirty();
-        renderStationNav();
-        renderReleaseView();
+        requestStatusChange(pair[1], pair[0].value, pair[0]);
       });
     });
 
@@ -768,7 +967,7 @@
       node.addEventListener(node.tagName === "SELECT" ? "change" : "input", function () {
         fn(node.value);
         markDirty();
-        if (el.dPrompt) el.dPrompt.value = I.buildDesignPrompt(project);
+        if (el.dPrompt) el.dPrompt.value = decorateWithShardingContext("design", I.buildDesignPrompt(project));
         renderReleaseView();
       });
     }
@@ -790,10 +989,15 @@
       el.dVerifyBtn.addEventListener("click", function () {
         project.stations.design.aiResultText = el.dAiInput ? el.dAiInput.value : "";
         var rep = V.verifyDesignJson(project.stations.design.aiResultText, project);
+        appendNonGoalIssues(rep, project.stations.design.aiResultText);
         project.stations.design.lastReport = rep;
+        if (rep.ok) {
+          V.recordEvidence(project, "design", { type: "design_verify", summary: "1단계 기획 JSON 자동 검증 PASS", result: "PASS" });
+        }
         markDirty();
         renderReportBlock(el.dReport, rep, el.dFixBox, el.dFixOutput, "1단계 · 기획/설계 보정");
         renderStationNav();
+        renderShardingBar();
       });
     }
 
@@ -803,7 +1007,7 @@
       node.addEventListener("input", function () {
         fn(node.value);
         markDirty();
-        if (el.lPrompt) el.lPrompt.value = I.buildLogicPrompt(project);
+        if (el.lPrompt) el.lPrompt.value = decorateWithShardingContext("logic", I.buildLogicPrompt(project));
       });
     }
     bindLogicInput(el.lStates, function (v) { project.stations.logic.fsmStates = M.parseListText(v); });
@@ -819,10 +1023,15 @@
       el.lVerifyBtn.addEventListener("click", function () {
         project.stations.logic.aiResultText = el.lAiInput ? el.lAiInput.value : "";
         var rep = V.verifyLogicJson(project.stations.logic.aiResultText);
+        appendNonGoalIssues(rep, project.stations.logic.aiResultText);
         project.stations.logic.lastReport = rep;
+        if (rep.ok) {
+          V.recordEvidence(project, "logic", { type: "logic_verify", summary: "3단계 로직 JSON 자동 검증 PASS", result: "PASS" });
+        }
         markDirty();
         renderReportBlock(el.lReport, rep, el.lFixBox, el.lFixOutput, "3단계 · 시스템/로직 보정");
         renderStationNav();
+        renderShardingBar();
       });
     }
 
@@ -832,7 +1041,7 @@
       node.addEventListener("input", function () {
         fn(node.value);
         markDirty();
-        if (el.wPrompt) el.wPrompt.value = I.buildWorldPrompt(project);
+        if (el.wPrompt) el.wPrompt.value = decorateWithShardingContext("world", I.buildWorldPrompt(project));
       });
     }
     bindWorldInput(el.wZones, function (v) { project.stations.world.zones = M.parseListText(v); });
@@ -848,10 +1057,15 @@
       el.wVerifyBtn.addEventListener("click", function () {
         project.stations.world.aiResultText = el.wAiInput ? el.wAiInput.value : "";
         var rep = V.verifyWorldJson(project.stations.world.aiResultText, project);
+        appendNonGoalIssues(rep, project.stations.world.aiResultText);
         project.stations.world.lastReport = rep;
+        if (rep.ok) {
+          V.recordEvidence(project, "world", { type: "world_verify", summary: "4단계 월드 JSON 자동 검증 PASS", result: "PASS" });
+        }
         markDirty();
         renderReportBlock(el.wReport, rep, el.wFixBox, el.wFixOutput, "4단계 · 레벨/콘텐츠 보정");
         renderStationNav();
+        renderShardingBar();
       });
     }
 
@@ -862,11 +1076,16 @@
     if (el.qRunBtn) {
       el.qRunBtn.addEventListener("click", function () {
         var rep = V.verifyCrossStageIntegrity(project);
+        appendNonGoalIssues(rep, project.stations.qa.notes || "");
         project.stations.qa.lastCrossReport = rep;
+        if (rep.ok) {
+          V.recordEvidence(project, "qa", { type: "qa_cross_verify", summary: "5단계 교차 무결성 검사 PASS", result: "PASS" });
+        }
         markDirty();
         renderReportBlock(el.qReport, rep, null, null, "5단계 · QA/밸런스 보정");
         if (el.qFixOutput) el.qFixOutput.value = I.buildQaFixPrompt(project, rep);
         renderStationNav();
+        renderShardingBar();
       });
     }
     if (el.qCopyFix) el.qCopyFix.addEventListener("click", function () { copyText(el.qFixOutput.value, "QA 수정 발주 프롬프트를 복사했어요.", el.qFixOutput); });
@@ -909,6 +1128,14 @@
     exportProjectJson: function () { syncStudioSnapshotIntoProject(); return M.exportProjectJson(project); },
     importProjectJson: importProjectJsonText,
     getPersistenceState: function () { return persistence.getState(); },
+    getShardingResult: getCurrentShardResult,
+    recordStationEvidence: function (stationId, item) {
+      var entry = V.recordEvidence(project, stationId, item);
+      markDirty();
+      renderShardingBar();
+      showToast("증거가 기록되었어요 (" + M.getStationMeta(stationId).shortLabel + "): " + entry.summary, "ok");
+      return entry;
+    },
     ensureAssetsStation: function () { if (project.activeStation !== "assets") setStation("assets"); },
     notifyStudioDirty: function () { markDirty(); },
     onStorageToggle: function (enabled) {

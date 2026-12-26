@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>게임 캐릭터 프롬프트 도구</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a35'/%3E%3Cpath d='M9 9h6v6H9zm8 0h6v6h-6zM9 17h14v6H9z' fill='%23e8f2ee'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=1.0.0" />
+  <link rel="stylesheet" href="styles.css?v=1.1.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -16,7 +16,7 @@
         <div>
           <div class="brand-title-row">
             <h1 class="app-title">게임 캐릭터 프롬프트 도구</h1>
-            <span class="workbench-badge">v1.0 워크벤치</span>
+            <span class="workbench-badge">v1.1 워크벤치</span>
           </div>
           <p id="session-note" class="session-note">이 탭 안에서만 보관돼요 · 새로고침하면 사라져요 · 외부 전송 없음</p>
         </div>
@@ -82,6 +82,32 @@
         <span class="wb-st-num">6</span><span class="wb-st-text">빌드/출고</span><span class="wb-st-badge is-todo">TODO</span>
       </button>
     </nav>
+
+    <!-- v1.1 Spec Sharding Bar & Evidence/Non-Goal Gate Banner -->
+    <div id="wb-shard-bar" class="wb-shard-bar" aria-label="문서 샤딩 발주 도구">
+      <div class="wb-shard-left">
+        <div class="segmented-group" role="group" aria-label="발주 컨텍스트 모드">
+          <button type="button" id="wb-shard-mode-sharded" class="btn-seg is-active" aria-pressed="true">샤딩 모드(권장 · 현재 작업 조각만)</button>
+          <button type="button" id="wb-shard-mode-full" class="btn-seg" aria-pressed="false">전체 스펙 모드</button>
+        </div>
+        <span id="wb-shard-badge" class="wb-shard-badge">절감 0%</span>
+        <span id="wb-ev-badge" class="wb-ev-badge">증거 0건</span>
+      </div>
+      <div class="wb-shard-right">
+        <input id="wb-shard-entity" class="wb-input wb-shard-entity" type="text" placeholder="선택 엔티티 ID (선택)" aria-label="샤딩 대상 엔티티 ID" />
+        <button type="button" id="wb-shard-copy-btn" class="btn btn-secondary btn-sm">샤드 복사</button>
+        <button type="button" id="wb-shard-export-btn" class="btn btn-ghost btn-sm">샤드 내보내기 (.md)</button>
+      </div>
+    </div>
+
+    <div id="wb-gate-banner" class="wb-gate-banner" role="alert" hidden>
+      <div id="wb-gate-text" class="wb-gate-text"></div>
+      <div class="wb-gate-override-row">
+        <input id="wb-gate-override-reason" class="wb-input" type="text" placeholder="예외 승인 사유 입력 (예: 수동 검수 완료)" aria-label="강제 예외 승인 사유" />
+        <button type="button" id="wb-gate-override-btn" class="btn btn-secondary btn-sm">강제 예외 승인(Override)</button>
+        <button type="button" id="wb-gate-dismiss-btn" class="btn btn-ghost btn-sm">닫기</button>
+      </div>
+    </div>
 
     <!-- Station 1: Design & Contract -->
     <section id="station-panel-design" class="wb-station-panel" role="tabpanel" aria-labelledby="wb-st-design" hidden>
@@ -1081,6 +1107,19 @@
                 <ul id="qa-sheet-metrics" class="qa-check-list"></ul>
               </div>
             </div>
+            <div id="qa-continuity-box" class="qa-continuity-box" hidden>
+              <div class="qa-continuity-head">
+                <strong>행별 연속성 · 발바닥 편차 · 루프 검사</strong>
+                <span id="qa-continuity-badge" class="qa-badge is-pass">PASS</span>
+              </div>
+              <ul id="qa-continuity-rows" class="qa-continuity-rows"></ul>
+              <div class="wb-action-row">
+                <button type="button" id="qa-continuity-copy-btn" class="btn btn-primary btn-sm">이상 셀 핀포인트 보정 지시문 복사</button>
+                <button type="button" id="qa-continuity-ev-btn" class="btn btn-secondary btn-sm">2단계 검수 증거로 기록</button>
+              </div>
+              <span id="qa-continuity-fb" class="copy-feedback" role="status" aria-live="polite"></span>
+              <textarea id="qa-continuity-fix" class="prompt-output qa-fix-output" readonly rows="5" aria-label="이상 셀 핀포인트 보정 지시문"></textarea>
+            </div>
           </div>
         </section>
       </div>
@@ -1238,25 +1277,25 @@
     </section>
   </div>
 
-  <script src="src/color-metrics.js?v=1.0.0"></script>
-  <script src="src/analysis-cache.js?v=1.0.0"></script>
-  <script src="src/image-inspector.js?v=1.0.0"></script>
-  <script src="src/state.js?v=1.0.0"></script>
-  <script src="src/parser.js?v=1.0.0"></script>
-  <script src="src/rules.js?v=1.0.0"></script>
-  <script src="src/assembler.js?v=1.0.0"></script>
-  <script src="src/storage.js?v=1.0.0"></script>
-  <script src="src/core-manifest.js?v=1.0.0"></script>
-  <script src="src/core-intent.js?v=1.0.0"></script>
-  <script src="src/core-persistence.js?v=1.0.0"></script>
-  <script src="src/station-verifiers.js?v=1.0.0"></script>
-  <script src="src/asset-processor.js?v=1.0.0"></script>
-  <script src="src/asset-quality.js?v=1.0.0"></script>
-  <script src="src/model3d-inspector.js?v=1.0.0"></script>
-  <script src="src/asset-handoff.js?v=1.0.0"></script>
-  <script src="src/app.js?v=1.0.0"></script>
-  <script src="src/processor-ui.js?v=1.0.0"></script>
-  <script src="src/diagnostics-ui.js?v=1.0.0"></script>
-  <script src="src/workbench-ui.js?v=1.0.0"></script>
+  <script src="src/color-metrics.js?v=1.1.0"></script>
+  <script src="src/analysis-cache.js?v=1.1.0"></script>
+  <script src="src/image-inspector.js?v=1.1.0"></script>
+  <script src="src/state.js?v=1.1.0"></script>
+  <script src="src/parser.js?v=1.1.0"></script>
+  <script src="src/rules.js?v=1.1.0"></script>
+  <script src="src/assembler.js?v=1.1.0"></script>
+  <script src="src/storage.js?v=1.1.0"></script>
+  <script src="src/core-manifest.js?v=1.1.0"></script>
+  <script src="src/core-intent.js?v=1.1.0"></script>
+  <script src="src/core-persistence.js?v=1.1.0"></script>
+  <script src="src/station-verifiers.js?v=1.1.0"></script>
+  <script src="src/asset-processor.js?v=1.1.0"></script>
+  <script src="src/asset-quality.js?v=1.1.0"></script>
+  <script src="src/model3d-inspector.js?v=1.1.0"></script>
+  <script src="src/asset-handoff.js?v=1.1.0"></script>
+  <script src="src/app.js?v=1.1.0"></script>
+  <script src="src/processor-ui.js?v=1.1.0"></script>
+  <script src="src/diagnostics-ui.js?v=1.1.0"></script>
+  <script src="src/workbench-ui.js?v=1.1.0"></script>
 </body>
 </html>

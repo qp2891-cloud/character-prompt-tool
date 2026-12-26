@@ -1936,3 +1936,167 @@ test("v1.0 persistence handles dirty flags, 15-slot checkpoints, restore, auto-b
   assert.equal(loaded.stations.assets.studioSnapshot.previewUrl, "");
   assert.equal(loaded.stations.assets.studioSnapshot.activeMode, "walk");
 });
+
+// --- v1.1 Spec Sharding, Evidence Gate / Non-Goal Guard, Frame Continuity Tests ---
+
+test("v1.1 schema v1.1 backward-compatibly imports v1.0 project.json with default sharding & evidence", () => {
+  const v10 = coreManifest.createDefaultProject();
+  v10.schemaVersion = "1.0";
+  delete v10.sharding;
+  delete v10.evidence;
+  const imported = coreManifest.importProjectJson(JSON.stringify(v10));
+  assert.equal(imported.ok, true);
+  assert.equal(imported.project.schemaVersion, "1.1");
+  assert.equal(imported.project.sharding.mode, "sharded");
+  assert.deepEqual(imported.project.evidence.design, []);
+  assert.deepEqual(imported.project.evidence.assets, []);
+});
+
+test("v1.1 spec sharding compiler excludes unrelated stations, computes exact savings %, and builds shard filename", () => {
+  const proj = coreManifest.createDefaultProject();
+  proj.stations.world.spawnSummary = "EXTRA_WORLD_DATA ".repeat(60);
+  proj.stations.logic.formulas = "EXTRA_LOGIC_FORMULA ".repeat(40);
+
+  const shard = coreIntent.compileShardedPrompt(proj, {
+    stationId: "design",
+    entityId: "player_hero",
+    mode: "sharded"
+  });
+  assert.equal(shard.mode, "sharded");
+  assert.ok(shard.savedPercent > 40, `expected >40% savings, got ${shard.savedPercent}%`);
+  assert.equal(shard.savedChars, shard.fullChars - shard.shardChars);
+  assert.equal(shard.shardFilename, "shard_design_player_hero.md");
+  assert.ok(!shard.promptText.includes("EXTRA_WORLD_DATA"));
+  assert.ok(!shard.promptText.includes("EXTRA_LOGIC_FORMULA"));
+  assert.ok(shard.excludedStations.includes("world"));
+  assert.ok(shard.excludedStations.includes("logic"));
+  assert.doesNotMatch(shard.promptText, FORBIDDEN_TOOL_RE);
+
+  const full = coreIntent.compileShardedPrompt(proj, { stationId: "design", mode: "full" });
+  assert.equal(full.savedPercent, 0);
+  assert.ok(full.promptText.includes("EXTRA_WORLD_DATA"));
+});
+
+test("v1.1 evidence gate blocks VERIFIED without evidence, passes after recording, and supports explicit override", () => {
+  const proj = coreManifest.createDefaultProject();
+  const blocked = stationVerifiers.evaluateVerificationGate(proj, "logic", {});
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.reasons.some((r) => r.includes("증거")));
+
+  const overridden = stationVerifiers.evaluateVerificationGate(proj, "logic", { overrideReason: "수동 검증 완료" });
+  assert.equal(overridden.allowed, true);
+  assert.equal(overridden.overridden, true);
+
+  stationVerifiers.recordEvidence(proj, "logic", { type: "logic_verify", summary: "3단계 검증 PASS", result: "PASS" });
+  const passed = stationVerifiers.evaluateVerificationGate(proj, "logic", {});
+  assert.equal(passed.allowed, true);
+  assert.equal(passed.overridden, false);
+  assert.equal(passed.passEvidenceCount, 1);
+});
+
+test("v1.1 Non-Goal conflict detector scans pasted JSON and blocks VERIFIED on violations", () => {
+  const proj = coreManifest.createDefaultProject();
+  proj.stations.design.nonGoals = ["멀티플레이 서버 구현 제외", "과금 상점 제외"];
+  proj.stations.world.aiResultText = JSON.stringify({
+    startZone: "hub_village",
+    zones: [{ id: "hub_village", exits: [], note: "여기에 멀티플레이 서버와 과금 상점 NPC 배치" }]
+  });
+  stationVerifiers.recordEvidence(proj, "world", { type: "world_verify", summary: "월드 PASS", result: "PASS" });
+
+  const scan = stationVerifiers.scanNonGoalConflicts(proj.stations.world.aiResultText, proj.stations.design.nonGoals);
+  assert.equal(scan.ok, false);
+  assert.ok(scan.conflicts.some((c) => c.keyword.includes("멀티플레이")));
+  assert.ok(scan.conflicts.some((c) => c.keyword.includes("과금")));
+
+  const gate = stationVerifiers.evaluateVerificationGate(proj, "world", {});
+  assert.equal(gate.allowed, false);
+  assert.ok(gate.reasons.some((r) => r.includes("Non-Goals")));
+
+  // Also detects Non-Goal conflict inside station SPEC inputs (even without pasted AI JSON)
+  const specProj = coreManifest.createDefaultProject();
+  specProj.stations.design.nonGoals = ["멀티플레이 서버 구현 제외"];
+  specProj.stations.world.spawnSummary = "여기에 멀티플레이 서버 로비 스폰";
+  specProj.stations.world.aiResultText = "";
+  stationVerifiers.recordEvidence(specProj, "world", { type: "world_verify", summary: "월드 PASS", result: "PASS" });
+  const specGate = stationVerifiers.evaluateVerificationGate(specProj, "world", {});
+  assert.equal(specGate.allowed, false);
+  assert.ok(specGate.conflicts.some((c) => c.path === "world.spec"));
+});
+
+test("v1.1 analyzeSheetContinuity flags positional loop jump (>25%) as anomaly while normal pose shift stays ok", () => {
+  const cols = 4;
+  const rows = 2;
+  const cellW = 60;
+  const cellH = 60;
+  const w = cols * cellW;
+  const h = rows * cellH;
+  const buf = makeRgbaBuffer(w, h, (x, y) => {
+    const col = Math.floor(x / cellW);
+    const row = Math.floor(y / cellH);
+    const lx = x % cellW;
+    const ly = y % cellH;
+    // Row 0: normal animation (col 3 shifts horizontally by 3px = 5% < 25%, arm pixel differs >1%)
+    if (row === 0) {
+      const sx = col === 3 ? 3 : 0;
+      const arm = col === 3 ? (lx >= 36 && lx <= 42 && ly >= 20 && ly <= 32) : false;
+      const body = lx >= 20 + sx && lx <= 35 + sx && ly >= 10 && ly <= 50;
+      return (body || arm) ? [50, 140, 110, 255] : [0, 0, 0, 0];
+    }
+    // Row 1: col 3 teleports horizontally by +20px (33.3% > 25%) -> loopStatus === "jump" anomaly!
+    const sx = col === 3 ? 20 : 0;
+    const body = lx >= 10 + sx && lx <= 25 + sx && ly >= 10 && ly <= 50;
+    return body ? [180, 90, 60, 255] : [0, 0, 0, 0];
+  });
+  const rep = assetQuality.analyzeSheetContinuity(buf, w, h, { cols, rows });
+  assert.equal(rep.rowReports[0].loopStatus, "ok");
+  assert.equal(rep.rowReports[1].loopStatus, "jump");
+  assert.ok(rep.rowReports[1].loopPosJumpPct > 25);
+  const jumpAn = rep.anomalies.find((a) => a.row === 1 && a.col === 3);
+  assert.ok(jumpAn && jumpAn.reasons.some((r) => r.includes("위치 급점프")));
+});
+
+test("v1.1 analyzeSheetContinuity detects lifted footY (+10px) and duplicate end frame on synthetic 2x4 sheet", () => {
+  const cols = 4;
+  const rows = 2;
+  const cellW = 50;
+  const cellH = 60;
+  const w = cols * cellW;
+  const h = rows * cellH;
+
+  const buf = makeRgbaBuffer(w, h, (x, y) => {
+    const col = Math.floor(x / cellW);
+    const row = Math.floor(y / cellH);
+    const lx = x % cellW;
+    const ly = y % cellH;
+
+    // Row 0: cols 0 and 3 are IDENTICAL (duplicate loop end frame); cols 1 and 2 shift slightly
+    if (row === 0) {
+      const shiftX = (col === 1) ? 2 : (col === 2) ? -2 : 0;
+      const inBody = lx >= 16 + shiftX && lx <= 33 + shiftX && ly >= 10 && ly <= 52;
+      return inBody ? [40, 120, 180, 255] : [0, 0, 0, 0];
+    }
+
+    // Row 1: col 2 is lifted UP by 10px (footY 42 vs ref 52 -> 16.7% > 3% threshold)
+    const liftY = (col === 2) ? -10 : 0;
+    const shiftX = (col === 3) ? 1 : 0; // make loop non-duplicate on row 1
+    const inBody = lx >= 16 + shiftX && lx <= 33 + shiftX && ly >= 10 + liftY && ly <= 52 + liftY;
+    return inBody ? [180, 90, 60, 255] : [0, 0, 0, 0];
+  });
+
+  const rep = assetQuality.analyzeSheetContinuity(buf, w, h, { cols, rows });
+  assert.equal(rep.status, "WARN");
+  // Row 0 Col 3 (0-indexed) should be flagged as duplicate loop end frame
+  const dup = rep.anomalies.find((a) => a.row === 0 && a.col === 3);
+  assert.ok(dup, `expected duplicate loop anomaly on (0,3), got ${JSON.stringify(rep.anomalies)}`);
+  assert.ok(dup.reasons.some((r) => r.includes("중복 끝프레임")));
+  // Row 1 Col 2 (0-indexed) should be flagged for footY lift 10px
+  const lifted = rep.anomalies.find((a) => a.row === 1 && a.col === 2);
+  assert.ok(lifted, `expected footY anomaly on (1,2), got ${JSON.stringify(rep.anomalies)}`);
+  assert.ok(lifted.reasons.some((r) => r.includes("10px")));
+
+  const fix = assetQuality.buildContinuityFixPrompt(rep, "hero_2x4.png", { characterRole: "fixed" });
+  assert.match(fix, /Row 2 Col 3/);
+  assert.match(fix, /Row 1 Col 4/);
+  assert.match(fix, /전체 시트를 다시 그리지 마세요/);
+  assert.doesNotMatch(fix, FORBIDDEN_TOOL_RE);
+});

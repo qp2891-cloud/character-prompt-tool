@@ -127,7 +127,14 @@
     animOnion: document.getElementById("qa-anim-onion"),
     animStripBgWrap: document.getElementById("qa-anim-strip-bg-wrap"),
     animStripBg: document.getElementById("qa-anim-strip-bg"),
-    sheetMetrics: document.getElementById("qa-sheet-metrics")
+    sheetMetrics: document.getElementById("qa-sheet-metrics"),
+    continuityBox: document.getElementById("qa-continuity-box"),
+    continuityBadge: document.getElementById("qa-continuity-badge"),
+    continuityRows: document.getElementById("qa-continuity-rows"),
+    continuityCopyBtn: document.getElementById("qa-continuity-copy-btn"),
+    continuityEvBtn: document.getElementById("qa-continuity-ev-btn"),
+    continuityFb: document.getElementById("qa-continuity-fb"),
+    continuityFix: document.getElementById("qa-continuity-fix")
   };
 
   if (!el.tabDiagnostics || !el.panelDiagnostics) {
@@ -185,7 +192,8 @@
     sheetStripBgPreview: true,
     sheetPreviewCleanCanvas: null,
     sheetDetectedGrid: null,
-    sheetReport: null
+    sheetReport: null,
+    sheetContinuity: null
   };
 
   var animRafId = null;
@@ -428,7 +436,8 @@
           cols: state.sheetCols,
           rows: state.sheetRows,
           rowIndex: state.sheetRowIndex,
-          frameIndex: state.sheetFrameIndex
+          frameIndex: state.sheetFrameIndex,
+          anomalyCells: state.sheetContinuity ? state.sheetContinuity.anomalies : []
         }
       });
       return;
@@ -1011,6 +1020,17 @@
       state.sheetReport.detectedRows = hint && hint.rows ? hint.rows : state.sheetRows;
       if (el.sheetMetrics) renderCheckList(el.sheetMetrics, state.sheetReport.checks);
 
+      if (typeof AQ.analyzeSheetContinuity === "function" && (state.sheetCols > 1 || state.sheetRows > 1)) {
+        state.sheetContinuity = AQ.analyzeSheetContinuity(sData, sheetSrc.width, sheetSrc.height, {
+          cols: state.sheetCols,
+          rows: state.sheetRows
+        });
+        renderContinuityBox(state.sheetContinuity);
+      } else {
+        state.sheetContinuity = null;
+        if (el.continuityBox) el.continuityBox.hidden = true;
+      }
+
       if (el.gridMismatchBanner) {
         var gridMismatch = Boolean(
           hint && hint.likelySheet && (state.sheetCols !== hint.cols || state.sheetRows !== hint.rows)
@@ -1249,6 +1269,47 @@
     }
     if (target === "processor" && CPT.processor && typeof CPT.processor.syncHandoff === "function") {
       CPT.processor.syncHandoff();
+    }
+  }
+
+  function renderContinuityBox(cont) {
+    if (!el.continuityBox) return;
+    if (!cont || !Array.isArray(cont.rowReports)) {
+      el.continuityBox.hidden = true;
+      return;
+    }
+    el.continuityBox.hidden = false;
+    if (el.continuityBadge) {
+      el.continuityBadge.className = "qa-badge " + (cont.status === "PASS" ? "is-pass" : "is-warn");
+      el.continuityBadge.textContent = cont.anomalies.length > 0
+        ? ("이상 " + cont.anomalies.length + "칸")
+        : "PASS";
+    }
+    if (el.continuityRows) {
+      clearNode(el.continuityRows);
+      cont.rowReports.forEach(function (rr) {
+        var li = document.createElement("li");
+        li.className = "qa-continuity-row" + (rr.anomalyCount > 0 ? " is-warn" : "");
+        var loopTxt = rr.loopStatus === "dup"
+          ? "중복 끝프레임(픽셀차 " + rr.loopDiffPct + "%)"
+          : rr.loopStatus === "jump"
+            ? "루프 위치 점프(" + rr.loopPosJumpPct + "%)"
+            : rr.loopStatus === "ok"
+              ? "루프 양호(위치차 " + rr.loopPosJumpPct + "%)"
+              : "-";
+        li.textContent =
+          "Row " + (rr.row + 1) +
+          " · 키 편차 " + rr.maxHeightDiffPct + "%" +
+          " · 발바닥 " + rr.maxFootYDiffPx + "px(" + rr.maxFootYDiffPct + "%)" +
+          " · 중심 " + rr.maxCenterXDiffPct + "%" +
+          " · " + loopTxt;
+        el.continuityRows.appendChild(li);
+      });
+    }
+    if (el.continuityFix && typeof AQ.buildContinuityFixPrompt === "function") {
+      el.continuityFix.value = AQ.buildContinuityFixPrompt(cont, state.filename || "sprite_sheet.png", {
+        characterRole: getCurrentCharacterRole()
+      });
     }
   }
 
@@ -1694,6 +1755,25 @@
     if (el.animGuides) el.animGuides.addEventListener("change", function () { state.sheetShowGuides = Boolean(el.animGuides.checked); drawSheetAnimFrame(); });
     if (el.animOnion) el.animOnion.addEventListener("change", function () { state.sheetOnionSkin = Boolean(el.animOnion.checked); drawSheetAnimFrame(); });
 
+    if (el.continuityCopyBtn) {
+      el.continuityCopyBtn.addEventListener("click", function () {
+        if (!el.continuityFix || !el.continuityFix.value) return;
+        copyTextWithFallback(el.continuityFix.value, el.continuityFb, "핀포인트 보정 지시문을 복사했어요.", el.continuityFix);
+      });
+    }
+    if (el.continuityEvBtn) {
+      el.continuityEvBtn.addEventListener("click", function () {
+        if (!state.sheetContinuity || !CPT.workbench || typeof CPT.workbench.recordStationEvidence !== "function") return;
+        var ok = state.sheetContinuity.anomalies.length === 0;
+        CPT.workbench.recordStationEvidence("assets", {
+          type: "pixel_continuity",
+          summary: (state.filename || "sheet") + " " + state.sheetCols + "x" + state.sheetRows + " 연속성 " + (ok ? "PASS" : "이상 " + state.sheetContinuity.anomalies.length + "칸"),
+          result: ok ? "PASS" : "WARN"
+        });
+        setFeedbackEl(el.continuityFb, "2단계 검수 증거로 기록했어요.", "ok");
+      });
+    }
+
     bind3dTurntable();
   }
 
@@ -1891,6 +1971,7 @@
     getModel3dReport: function () { return state.model3dReport; },
     getAiComparison: function () { return state.aiComparison; },
     getSheetReport: function () { return state.sheetReport; },
+    getSheetContinuity: function () { return state.sheetContinuity; },
     getHumanAnnotations: function () { return state.humanAnnotations.slice(); },
     buildCurrentAiRequestPrompt: buildCurrentAiRequestPrompt,
     exportAnnotatedPngBlob: function () {

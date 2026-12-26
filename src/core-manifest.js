@@ -12,7 +12,7 @@
 })(typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : this, function () {
   "use strict";
 
-  var SCHEMA_VERSION = "1.0";
+  var SCHEMA_VERSION = "1.1";
   var STATION_IDS = ["design", "assets", "logic", "world", "qa", "release"];
   var STATION_STATUSES = ["DRAFT", "VERIFIED", "LOCKED"];
 
@@ -127,6 +127,17 @@
         updatedAt: nowIso
       },
       activeStation: "assets",
+      sharding: {
+        mode: "sharded"
+      },
+      evidence: {
+        design: [],
+        assets: [],
+        logic: [],
+        world: [],
+        qa: [],
+        release: []
+      },
       stationStatus: {
         design: "DRAFT",
         assets: "DRAFT",
@@ -256,6 +267,26 @@
     var maxHitch = Number(q.maxHitchMs);
     if (!Number.isFinite(maxHitch) || maxHitch < 0) maxHitch = 0;
 
+    var shardingObj = isPlainObject(raw.sharding) ? raw.sharding : {};
+    var evSrc = isPlainObject(raw.evidence) ? raw.evidence : {};
+    var evOut = {};
+    STATION_IDS.forEach(function (sid) {
+      var list = Array.isArray(evSrc[sid]) ? evSrc[sid] : [];
+      evOut[sid] = list
+        .filter(isPlainObject)
+        .slice(-30)
+        .map(function (it, idx) {
+          return {
+            id: sanitizeText(it.id, 64) || ("ev_" + sid + "_" + (idx + 1)),
+            type: sanitizeText(it.type, 40) || "auto_verify",
+            summary: sanitizeText(it.summary, 240) || "검증 기록",
+            result: String(it.result || "PASS").toUpperCase(),
+            timestamp: sanitizeText(it.timestamp, 40) || new Date().toISOString(),
+            overrideReason: sanitizeText(it.overrideReason, 240)
+          };
+        });
+    });
+
     return {
       schemaVersion: SCHEMA_VERSION,
       meta: {
@@ -268,6 +299,10 @@
         updatedAt: sanitizeText(meta.updatedAt, 40) || new Date().toISOString()
       },
       activeStation: normalizeStationId(raw.activeStation),
+      sharding: {
+        mode: shardingObj.mode === "full" ? "full" : "sharded"
+      },
+      evidence: evOut,
       stationStatus: {
         design: normalizeStatus(stStatus.design),
         assets: normalizeStatus(stStatus.assets),

@@ -449,6 +449,215 @@
     };
   }
 
+  var STOP_WORDS = {
+    "금지": true, "제외": true, "사용": true, "구현": true, "않음": true, "불가": true,
+    "없는": true, "하지": true, "마라": true, "외부": true, "전용": true, "기능": true,
+    "no": true, "not": true, "for": true, "the": true, "and": true, "use": true
+  };
+
+  function extractNonGoalKeywords(nonGoals) {
+    var list = Array.isArray(nonGoals) ? nonGoals : [];
+    var out = [];
+    var seen = {};
+    list.forEach(function (entry) {
+      var raw = String(entry || "").trim();
+      if (!raw) return;
+      var stripped = raw
+        .replace(/(?:사용\s*금지|구현\s*제외|연동\s*제외|의존\s*금지|금지|제외|불가)\s*$/g, "")
+        .trim();
+      var candidates = [];
+      if (stripped.length >= 2) candidates.push(stripped);
+      // Split meaningful tokens so "멀티플레이 서버 구현 제외" catches "멀티플레이" or "멀티플레이 서버"
+      stripped.split(/[\s,·/()]+/).forEach(function (tok) {
+        var t = tok.trim();
+        if (t.length >= 2 && !STOP_WORDS[t.toLowerCase()]) {
+          candidates.push(t);
+        }
+      });
+      candidates.forEach(function (c) {
+        var k = c.toLowerCase();
+        if (!seen[k]) {
+          seen[k] = true;
+          out.push({ keyword: c, sourceRule: raw });
+        }
+      });
+    });
+    return out;
+  }
+
+  function scanTextForKeywords(text, keywords, pathLabel, out) {
+    var src = String(text || "");
+    if (!src) return;
+    var lower = src.toLowerCase();
+    for (var i = 0; i < keywords.length; i++) {
+      var kw = keywords[i];
+      var idx = lower.indexOf(kw.keyword.toLowerCase());
+      if (idx !== -1) {
+        var start = Math.max(0, idx - 12);
+        var end = Math.min(src.length, idx + kw.keyword.length + 18);
+        out.push({
+          keyword: kw.keyword,
+          sourceRule: kw.sourceRule,
+          path: pathLabel,
+          snippet: src.slice(start, end).replace(/\s+/g, " ").trim()
+        });
+      }
+    }
+  }
+
+  function walkAndScan(node, keywords, pathLabel, out) {
+    if (node === null || node === undefined) return;
+    if (typeof node === "string") {
+      scanTextForKeywords(node, keywords, pathLabel, out);
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (var i = 0; i < node.length; i++) {
+        walkAndScan(node[i], keywords, pathLabel + "[" + i + "]", out);
+      }
+      return;
+    }
+    if (typeof node === "object") {
+      var keys = Object.keys(node);
+      for (var k = 0; k < keys.length; k++) {
+        var key = keys[k];
+        if (key === "nonGoals" || key === "forbidden") continue;
+        walkAndScan(node[key], keywords, pathLabel + "." + key, out);
+      }
+    }
+  }
+
+  function scanNonGoalConflicts(inputTextOrObj, nonGoals) {
+    var keywords = extractNonGoalKeywords(nonGoals);
+    if (keywords.length === 0) {
+      return { ok: true, conflicts: [] };
+    }
+    var conflicts = [];
+    if (typeof inputTextOrObj === "string") {
+      var parsed = extractJsonObject(inputTextOrObj);
+      if (parsed.ok) {
+        walkAndScan(parsed.data, keywords, "$", conflicts);
+      } else {
+        scanTextForKeywords(inputTextOrObj, keywords, "text", conflicts);
+      }
+    } else if (typeof inputTextOrObj === "object") {
+      walkAndScan(inputTextOrObj, keywords, "$", conflicts);
+    }
+
+    // Deduplicate identical (keyword, path) pairs
+    var uniq = [];
+    var seenPair = {};
+    conflicts.forEach(function (c) {
+      var key = c.keyword.toLowerCase() + "@" + c.path;
+      if (!seenPair[key]) {
+        seenPair[key] = true;
+        uniq.push(c);
+      }
+    });
+    return { ok: uniq.length === 0, conflicts: uniq };
+  }
+
+  function recordEvidence(project, stationId, item) {
+    if (!project || typeof project !== "object") return null;
+    project.evidence = project.evidence || {};
+    var arr = Array.isArray(project.evidence[stationId]) ? project.evidence[stationId] : [];
+    var entry = {
+      id: "ev_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+      type: (item && item.type) || "auto_verify",
+      summary: (item && item.summary) || "기계 검수 통과",
+      result: String((item && item.result) || "PASS").toUpperCase(),
+      timestamp: (item && item.timestamp) || new Date().toISOString(),
+      overrideReason: (item && item.overrideReason) ? String(item.overrideReason).trim() : ""
+    };
+    arr.push(entry);
+    if (arr.length > 30) arr = arr.slice(-30);
+    project.evidence[stationId] = arr;
+    return entry;
+  }
+
+  function evaluateVerificationGate(project, stationId, opts) {
+    var options = opts || {};
+    var overrideReason = typeof options.overrideReason === "string" ? options.overrideReason.trim() : "";
+    var p = project || {};
+    var st = p.stations || {};
+    var nonGoals = (st.design && Array.isArray(st.design.nonGoals)) ? st.design.nonGoals : [];
+
+    var specParts = [];
+    var aiText = "";
+    if (stationId === "design" && st.design) {
+      specParts.push(st.design.coreLoop || "", (st.design.entities || []).join(" "));
+      aiText = st.design.aiResultText || "";
+    } else if (stationId === "logic" && st.logic) {
+      specParts.push(
+        st.logic.formulas || "",
+        st.logic.pureLogicRule || "",
+        (st.logic.fsmStates || []).join(" "),
+        (st.logic.fsmTransitions || []).join(" ")
+      );
+      aiText = st.logic.aiResultText || "";
+    } else if (stationId === "world" && st.world) {
+      specParts.push(
+        st.world.spawnSummary || "",
+        st.world.dialogueSummary || "",
+        (st.world.zones || []).join(" "),
+        (st.world.connections || []).join(" ")
+      );
+      aiText = st.world.aiResultText || "";
+    } else if (stationId === "qa" && st.qa) {
+      specParts.push(st.qa.notes || "");
+    }
+
+    var conflicts = [];
+    var specText = specParts.join("\n").trim();
+    if (specText) {
+      var specScan = scanNonGoalConflicts(specText, nonGoals);
+      if (!specScan.ok) {
+        specScan.conflicts.forEach(function (c) {
+          conflicts.push({ keyword: c.keyword, sourceRule: c.sourceRule, path: stationId + ".spec", snippet: c.snippet });
+        });
+      }
+    }
+    if (aiText.trim()) {
+      var aiScan = scanNonGoalConflicts(aiText, nonGoals);
+      if (!aiScan.ok) {
+        aiScan.conflicts.forEach(function (c) { conflicts.push(c); });
+      }
+    }
+    var conflictScan = { ok: conflicts.length === 0, conflicts: conflicts };
+
+    var evList = (p.evidence && Array.isArray(p.evidence[stationId])) ? p.evidence[stationId] : [];
+    var passCount = evList.filter(function (e) { return e && (e.result === "PASS" || (e.result === "OVERRIDE" && e.overrideReason)); }).length;
+
+    var reasons = [];
+    if (!conflictScan.ok) {
+      reasons.push("1단계 기각 결정(Non-Goals) 충돌 " + conflictScan.conflicts.length + "건이 검출되었습니다.");
+    }
+    if (passCount === 0) {
+      reasons.push("연결된 기계 검수 통과 증거(evidence)가 0건입니다. 검증을 먼저 실행하거나 증거를 기록하세요.");
+    }
+
+    if (reasons.length === 0) {
+      return { allowed: true, overridden: false, reasons: [], conflicts: [], passEvidenceCount: passCount };
+    }
+    if (overrideReason.length >= 2) {
+      return {
+        allowed: true,
+        overridden: true,
+        reasons: reasons,
+        conflicts: conflictScan.conflicts,
+        passEvidenceCount: passCount,
+        overrideReason: overrideReason
+      };
+    }
+    return {
+      allowed: false,
+      overridden: false,
+      reasons: reasons,
+      conflicts: conflictScan.conflicts,
+      passEvidenceCount: passCount
+    };
+  }
+
   return {
     extractJsonObject: extractJsonObject,
     verifyDesignJson: verifyDesignJson,
@@ -456,6 +665,9 @@
     verifyWorldJson: verifyWorldJson,
     verifyCrossStageIntegrity: verifyCrossStageIntegrity,
     buildEngineDirectoryManifest: buildEngineDirectoryManifest,
-    buildReleaseBundle: buildReleaseBundle
+    buildReleaseBundle: buildReleaseBundle,
+    scanNonGoalConflicts: scanNonGoalConflicts,
+    recordEvidence: recordEvidence,
+    evaluateVerificationGate: evaluateVerificationGate
   };
 });

@@ -1616,7 +1616,65 @@ def main():
             wb_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
             page.set_viewport_size({"width": 1280, "height": 900})
             record("E2E-36 v1.0 Stage 6 warns on unverified stations and mobile has 0px overflow", r_warn_vis and wb_overflow <= 1, f"warn={r_warn_vis}, overflow={wb_overflow}px")
+
+            # --- 10e2. v1.1 Spec Sharding, Evidence Gate / Non-Goal Guard, Continuity ---
+            page.click("#wb-st-design")
+            shard_badge = page.locator("#wb-shard-badge").inner_text()
+            page.click("#wb-shard-mode-full")
+            full_badge = page.locator("#wb-shard-badge").inner_text()
+            page.click("#wb-shard-mode-sharded")
+            record("E2E-37 v1.1 Spec sharding toggle updates savings % badge", ("절감" in shard_badge) and ("전체" in full_badge), f"shard={shard_badge}, full={full_badge}")
+
+            # Evidence Gate blocks VERIFIED without evidence, passes after valid Stage 3 JSON verification
+            page.click("#wb-st-logic")
+            page.select_option("#wb-l-status", "VERIFIED")
+            gate_vis = page.locator("#wb-gate-banner").is_visible()
+            status_after_block = page.input_value("#wb-l-status")
+            page.fill("#wb-l-ai-input", '{"initialState":"idle","states":["idle","walk"],"transitions":[{"from":"idle","to":"walk"}],"dropTable":[{"id":"a","probability":1.0}],"pureLogicOnly":true}')
+            page.click("#wb-l-verify-btn")
+            page.select_option("#wb-l-status", "VERIFIED")
+            status_after_pass = page.input_value("#wb-l-status")
+            record("E2E-38 v1.1 Evidence gate blocks VERIFIED without evidence and passes after verify", gate_vis and status_after_block == "DRAFT" and status_after_pass == "VERIFIED", f"gate={gate_vis}, before={status_after_block}, after={status_after_pass}")
+
+            # Non-Goal conflict warning & block in Stage 4
+            page.click("#wb-st-world")
+            page.fill("#wb-w-ai-input", '{"startZone":"hub_village","zones":[{"id":"hub_village","exits":[],"spawns":[],"note":"멀티플레이 서버 추가"}],"dialogues":{}}')
+            page.click("#wb-w-verify-btn")
+            ng_report = page.locator("#wb-w-report").inner_text()
+            page.select_option("#wb-w-status", "VERIFIED")
+            ng_gate_vis = page.locator("#wb-gate-banner").is_visible()
+            record("E2E-39 v1.1 Non-Goal conflict flags report and blocks VERIFIED", ("Non-Goals" in ng_report) and ng_gate_vis, ng_report[:120])
+
+            # Continuity analyzer on synthetic 2x4 defective sheet in Diagnostics
             page.click("#wb-st-assets")
+            page.click("#tab-diagnostics")
+            page.evaluate("""() => {
+                const cols = 4, rows = 2, cw = 50, ch = 60, w = cols*cw, h = rows*ch;
+                const c = document.createElement('canvas'); c.width = w; c.height = h;
+                const ctx = c.getContext('2d');
+                for (let r = 0; r < rows; r++) {
+                    for (let col = 0; col < cols; col++) {
+                        const lift = (r === 1 && col === 2) ? -10 : 0;
+                        const sx = (r === 0 && col === 1) ? 2 : (r === 0 && col === 2) ? -2 : (r === 1 && col === 3 ? 1 : 0);
+                        ctx.fillStyle = r === 0 ? '#2878b4' : '#b45a3c';
+                        ctx.fillRect(col*cw + 16 + sx, r*ch + 10 + lift, 18, 43);
+                    }
+                }
+                c.toBlob((blob) => {
+                    const f = new File([blob], 'defect_2x4.png', { type: 'image/png' });
+                    window.CPT.diagnostics.loadFile(f);
+                }, 'image/png');
+            }""")
+            page.wait_for_timeout(450)
+            page.click("#qa-tab-sheet")
+            page.fill("#qa-cols-input", "4")
+            page.fill("#qa-rows-input", "2")
+            page.wait_for_timeout(120)
+            cont_vis = page.locator("#qa-continuity-box").is_visible()
+            cont_badge = page.locator("#qa-continuity-badge").inner_text()
+            cont_fix = page.input_value("#qa-continuity-fix")
+            record("E2E-40 v1.1 Continuity analyzer flags 2x4 lifted footY & duplicate loop with pinpoint prompt", cont_vis and ("이상" in cont_badge) and ("Row 2 Col 3" in cont_fix) and ("Row 1 Col 4" in cont_fix), f"vis={cont_vis}, badge={cont_badge}")
+
             page.click("#tab-prompt")
 
             # --- 10f. Extracted ZIP smoke test in Korean + space path ---

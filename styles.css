@@ -2621,7 +2621,6 @@ kbd {
   font-weight: 700;
   cursor: pointer;
   min-width: 0;
-  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .wb-st-tab:hover {
@@ -2951,5 +2950,149 @@ kbd {
 
   .wb-card {
     padding: 14px;
+  }
+}
+
+/* v1.1 Spec Sharding Bar, Evidence Gate Banner & Continuity Analyzer */
+.wb-shard-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.wb-shard-left,
+.wb-shard-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wb-shard-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  border: 1px solid #b5decb;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.wb-ev-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.wb-shard-entity {
+  width: 170px;
+  padding: 5px 8px;
+  font-size: 0.79rem;
+}
+
+.wb-gate-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
+}
+
+.wb-gate-text {
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: pre-wrap;
+  word-break: keep-all;
+}
+
+.wb-gate-override-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wb-gate-override-row .wb-input {
+  flex: 1 1 220px;
+}
+
+.qa-continuity-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.qa-continuity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+
+.qa-continuity-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+.qa-continuity-row {
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.76rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.qa-continuity-row.is-warn {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+@media (max-width: 899px) {
+  .wb-shard-entity {
+    width: 100%;
+  }
+
+  .wb-shard-left,
+  .wb-shard-right {
+    width: 100%;
+  }
+
+  .wb-shard-bar .segmented-group {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr;
   }
 }

@@ -221,6 +221,164 @@
     return lines.join("\n");
   }
 
+  function sanitizeFileSlug(str) {
+    var clean = String(str || "all").trim().toLowerCase().replace(/[^a-z0-9가-힣_-]+/g, "_");
+    return clean.replace(/^_+|_+$/g, "") || "all";
+  }
+
+  function buildShardSlice(project, stationId, entityId) {
+    var p = project || {};
+    var st = p.stations || {};
+    var targetId = String(entityId || "").trim();
+    var slice = {};
+    var upstream = {};
+    var excluded = [];
+    var allStations = ["design", "assets", "logic", "world", "qa", "release"];
+
+    allStations.forEach(function (id) {
+      if (id !== stationId) excluded.push(id);
+    });
+
+    if (stationId === "design") {
+      var d = st.design || {};
+      slice = {
+        coreLoop: d.coreLoop || "",
+        targetAudience: d.targetAudience || "",
+        entities: targetId ? (d.entities || []).filter(function (e) { return e === targetId; }) : (d.entities || []),
+        nonGoals: d.nonGoals || []
+      };
+      upstream = { projectName: (p.meta && p.meta.name) || "" };
+    } else if (stationId === "assets") {
+      var a = st.assets || {};
+      var reg = Array.isArray(a.registry) ? a.registry : [];
+      slice = {
+        assetCategory: a.assetCategory || "character_npc",
+        registry: targetId ? reg.filter(function (r) { return r.id === targetId; }) : reg
+      };
+      upstream = { designEntities: (st.design && st.design.entities) || [] };
+    } else if (stationId === "logic") {
+      var l = st.logic || {};
+      slice = {
+        fsmStates: targetId ? (l.fsmStates || []).filter(function (s) { return s === targetId; }) : (l.fsmStates || []),
+        fsmTransitions: targetId ? (l.fsmTransitions || []).filter(function (t) { return t.indexOf(targetId) !== -1; }) : (l.fsmTransitions || []),
+        formulas: l.formulas || "",
+        pureLogicRule: l.pureLogicRule || ""
+      };
+      upstream = {
+        assetIds: ((st.assets && st.assets.registry) || []).map(function (r) { return r.id; })
+      };
+    } else if (stationId === "world") {
+      var w = st.world || {};
+      slice = {
+        zones: targetId ? (w.zones || []).filter(function (z) { return z === targetId; }) : (w.zones || []),
+        connections: targetId ? (w.connections || []).filter(function (c) { return c.indexOf(targetId) !== -1; }) : (w.connections || []),
+        spawnSummary: w.spawnSummary || "",
+        dialogueSummary: w.dialogueSummary || ""
+      };
+      upstream = {
+        registeredAssetIds: ((st.assets && st.assets.registry) || []).map(function (r) { return r.id; }),
+        fsmStateCount: ((st.logic && st.logic.fsmStates) || []).length
+      };
+    } else if (stationId === "qa") {
+      var q = st.qa || {};
+      slice = {
+        frameBudgetMs: q.frameBudgetMs || 16.7,
+        maxHitchMs: q.maxHitchMs || 0,
+        notes: q.notes || "",
+        visualChecklist: (q.visualChecklist || []).filter(function (c) { return !c.checked; })
+      };
+      upstream = {
+        stationStatus: p.stationStatus || {},
+        registeredAssetIds: ((st.assets && st.assets.registry) || []).map(function (r) { return r.id; })
+      };
+    } else {
+      var r = st.release || {};
+      slice = {
+        targetVersion: r.targetVersion || "0.1.0",
+        bundleNote: r.bundleNote || ""
+      };
+      upstream = {
+        verifiedStations: allStations.filter(function (id) {
+          var s = (p.stationStatus && p.stationStatus[id]) || "DRAFT";
+          return s === "VERIFIED" || s === "LOCKED";
+        })
+      };
+    }
+
+    return { slice: slice, upstream: upstream, excludedStations: excluded };
+  }
+
+  function compileShardedPrompt(project, opts) {
+    var options = opts || {};
+    var p = project || {};
+    var stationId = options.stationId || p.activeStation || "design";
+    var entityId = typeof options.entityId === "string" ? options.entityId.trim() : "";
+    var mode = options.mode === "full" ? "full" : "sharded";
+    var meta = p.meta || {};
+    var design = (p.stations && p.stations.design) || {};
+    var nonGoals = Array.isArray(design.nonGoals) ? design.nonGoals : [];
+
+    var fullJson = JSON.stringify(p, null, 2);
+    var built = buildShardSlice(p, stationId, entityId);
+    var lockedContext = {
+      name: meta.name || "",
+      genre: meta.genre || "",
+      engine: meta.engine || "threejs",
+      dimension: meta.dimension || "2d",
+      artStyleLock: meta.artStyleLock || "",
+      nonGoals: nonGoals
+    };
+    var shardJson = JSON.stringify({
+      stage: stationId,
+      targetEntity: entityId || "stage_default",
+      lockedContext: lockedContext,
+      upstreamIds: built.upstream,
+      workSlice: built.slice
+    }, null, 2);
+
+    var header = buildIntentLockHeader(p, stationId, {
+      targetFile: mode === "sharded"
+        ? "shard_" + stationId + "_" + sanitizeFileSlug(entityId || "stage") + ".md"
+        : "project.json"
+    });
+    var echo = buildEchoGate(["stage", "lockedContext", "upstreamIds", "workSlice", "nonGoals"]);
+
+    var body;
+    var usedChars;
+    if (mode === "full") {
+      body = "[전체 스펙 모드 — project.json 전문 포함]\n```json\n" + fullJson + "\n```";
+      usedChars = fullJson.length;
+    } else {
+      body = "[샤딩 컨텍스트 — 현재 작업 조각만 추출]\n- 제외된 타 스테이션: " + built.excludedStations.join(", ") + "\n```json\n" + shardJson + "\n```";
+      usedChars = shardJson.length;
+    }
+
+    var fullChars = Math.max(1, fullJson.length);
+    var shardChars = shardJson.length;
+    var savedChars = mode === "sharded" ? Math.max(0, fullChars - shardChars) : 0;
+    var savedPercent = mode === "sharded"
+      ? Math.max(0, Math.min(99, Math.round((savedChars / fullChars) * 100)))
+      : 0;
+
+    var promptText = [header, "", echo, "", body].join("\n");
+    var shardFilename = "shard_" + sanitizeFileSlug(stationId) + "_" + sanitizeFileSlug(entityId || "all") + ".md";
+    var shardContent = "# Spec Shard: " + stationId + (entityId ? " / " + entityId : "") + "\n\n" + promptText + "\n";
+
+    return {
+      mode: mode,
+      stationId: stationId,
+      entityId: entityId,
+      promptText: promptText,
+      fullChars: fullChars,
+      shardChars: usedChars,
+      savedChars: savedChars,
+      savedPercent: savedPercent,
+      excludedStations: mode === "sharded" ? built.excludedStations : [],
+      shardFilename: shardFilename,
+      shardContent: shardContent
+    };
+  }
+
   return {
     buildIntentLockHeader: buildIntentLockHeader,
     buildEchoGate: buildEchoGate,
@@ -229,6 +387,7 @@
     buildWorldPrompt: buildWorldPrompt,
     buildCorrectionPrompt: buildCorrectionPrompt,
     buildQaFixPrompt: buildQaFixPrompt,
-    buildReleasePrompt: buildReleasePrompt
+    buildReleasePrompt: buildReleasePrompt,
+    compileShardedPrompt: compileShardedPrompt
   };
 });
