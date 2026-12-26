@@ -805,6 +805,9 @@
     });
 
     el.resetBtn.addEventListener("click", function () {
+      if (CPT.workbench && typeof CPT.workbench.onBeforeReset === "function") {
+        CPT.workbench.onBeforeReset();
+      }
       resultStage = "preview";
       cache.clear();
       CPT.storage.clearDraft();
@@ -816,6 +819,9 @@
       setNotice(el.uploadStatus, "", "");
       setNotice(el.storageStatus, "", "");
       setCopyFeedback("", "");
+      if (CPT.workbench && typeof CPT.workbench.notifyStudioDirty === "function") {
+        CPT.workbench.notifyStudioDirty();
+      }
     });
 
     if (el.storageToggle) {
@@ -825,6 +831,9 @@
         if (!nextEnabled) {
           updateStorageHeaderUI(false);
           setNotice(el.storageStatus, "", "");
+          if (CPT.workbench && typeof CPT.workbench.onStorageToggle === "function") {
+            CPT.workbench.onStorageToggle(false);
+          }
           return;
         }
         if (!res.ok) {
@@ -834,6 +843,9 @@
         }
         updateStorageHeaderUI(true);
         persistIfEnabled(store.getSnapshot());
+        if (CPT.workbench && typeof CPT.workbench.onStorageToggle === "function") {
+          CPT.workbench.onStorageToggle(true);
+        }
       });
     }
 
@@ -963,6 +975,12 @@
   window.CPT.app = {
     getState: function () { return store.getSnapshot(); },
     setCharacterRole: function (role) { return store.setCharacterRole(role); },
+    hydrateWorkbenchSnapshot: function (snap) {
+      if (!snap || typeof snap !== "object") return;
+      isHydrating = true;
+      store.hydrateSnapshot(snap);
+      isHydrating = false;
+    },
     getLastPrompt: function () { return lastAssembled ? lastAssembled.promptText : ""; },
     getLastPlan: function () { return lastPlan; },
     inspectFile: handleFiles

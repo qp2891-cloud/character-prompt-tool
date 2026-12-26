@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>게임 캐릭터 프롬프트 도구</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a35'/%3E%3Cpath d='M9 9h6v6H9zm8 0h6v6h-6zM9 17h14v6H9z' fill='%23e8f2ee'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=0.7.0" />
+  <link rel="stylesheet" href="styles.css?v=1.0.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -14,7 +14,10 @@
       <div class="brand-group">
         <div class="brand-mark" aria-hidden="true"></div>
         <div>
-          <h1 class="app-title">게임 캐릭터 프롬프트 도구</h1>
+          <div class="brand-title-row">
+            <h1 class="app-title">게임 캐릭터 프롬프트 도구</h1>
+            <span class="workbench-badge">v1.0 워크벤치</span>
+          </div>
           <p id="session-note" class="session-note">이 탭 안에서만 보관돼요 · 새로고침하면 사라져요 · 외부 전송 없음</p>
         </div>
       </div>
@@ -28,6 +31,146 @@
         <button type="button" id="reset-btn" class="btn btn-ghost btn-danger-hover">새 캐릭터</button>
       </div>
     </header>
+
+    <div class="wb-toolbar" aria-label="프로젝트 저장 및 체크포인트 도구">
+      <div class="wb-toolbar-left">
+        <span id="wb-save-status" class="wb-save-badge is-idle">세션 보관 중</span>
+        <button type="button" id="wb-save-btn" class="btn btn-secondary btn-sm">project.json 저장</button>
+        <button type="button" id="wb-load-btn" class="btn btn-ghost btn-sm">불러오기</button>
+        <input type="file" id="wb-load-input" accept="application/json,.json" class="sr-only" />
+      </div>
+      <div class="wb-toolbar-right">
+        <button type="button" id="wb-checkpoint-btn" class="btn btn-secondary btn-sm">중간저장</button>
+        <button type="button" id="wb-checkpoint-drawer-btn" class="btn btn-ghost btn-sm">체크포인트 목록 (<span id="wb-cp-count">0</span>)</button>
+      </div>
+    </div>
+
+    <div id="wb-quota-banner" class="inline-notice is-warn wb-quota-banner" role="status" aria-live="polite" hidden>
+      브라우저 저장 공간 한도로 이미지 바이너리는 제외하고 JSON 스펙·메타데이터만 안전 저장했어요.
+    </div>
+    <div id="wb-toast" class="inline-notice wb-toast" role="status" aria-live="polite" hidden></div>
+
+    <section id="wb-checkpoint-drawer" class="wb-cp-drawer" aria-label="체크포인트 목록 패널" hidden>
+      <div class="wb-cp-drawer-head">
+        <strong>중간저장 체크포인트 (최근 15개 순환 보관)</strong>
+        <button type="button" id="wb-cp-close-btn" class="btn btn-ghost btn-sm">닫기</button>
+      </div>
+      <div class="wb-cp-create-row">
+        <input type="text" id="wb-cp-memo" class="wb-input" placeholder="메모 입력 (선택 · 비워 두면 현재 단계 자동 요약)" aria-label="체크포인트 메모" />
+        <button type="button" id="wb-cp-create-btn" class="btn btn-primary btn-sm">스냅샷 저장</button>
+      </div>
+      <ul id="wb-cp-list" class="wb-cp-list"></ul>
+    </section>
+
+    <nav id="wb-station-nav" class="workbench-stations" role="tablist" aria-label="게임 제작 6단계 워크벤치">
+      <button type="button" role="tab" id="wb-st-design" class="wb-st-tab" aria-selected="false" aria-controls="station-panel-design">
+        <span class="wb-st-num">1</span><span class="wb-st-text">기획/설계</span><span class="wb-st-badge is-todo">TODO</span>
+      </button>
+      <button type="button" role="tab" id="wb-st-assets" class="wb-st-tab is-active" aria-selected="true" aria-controls="station-panel-assets">
+        <span class="wb-st-num">2</span><span class="wb-st-text">에셋 제작</span><span class="wb-st-badge is-todo">TODO</span>
+      </button>
+      <button type="button" role="tab" id="wb-st-logic" class="wb-st-tab" aria-selected="false" aria-controls="station-panel-logic">
+        <span class="wb-st-num">3</span><span class="wb-st-text">시스템/로직</span><span class="wb-st-badge is-todo">TODO</span>
+      </button>
+      <button type="button" role="tab" id="wb-st-world" class="wb-st-tab" aria-selected="false" aria-controls="station-panel-world">
+        <span class="wb-st-num">4</span><span class="wb-st-text">레벨/콘텐츠</span><span class="wb-st-badge is-todo">TODO</span>
+      </button>
+      <button type="button" role="tab" id="wb-st-qa" class="wb-st-tab" aria-selected="false" aria-controls="station-panel-qa">
+        <span class="wb-st-num">5</span><span class="wb-st-text">QA/밸런스</span><span class="wb-st-badge is-todo">TODO</span>
+      </button>
+      <button type="button" role="tab" id="wb-st-release" class="wb-st-tab" aria-selected="false" aria-controls="station-panel-release">
+        <span class="wb-st-num">6</span><span class="wb-st-text">빌드/출고</span><span class="wb-st-badge is-todo">TODO</span>
+      </button>
+    </nav>
+
+    <!-- Station 1: Design & Contract -->
+    <section id="station-panel-design" class="wb-station-panel" role="tabpanel" aria-labelledby="wb-st-design" hidden>
+      <div class="wb-grid">
+        <div class="panel wb-card">
+          <div class="wb-card-head">
+            <h2 class="step-title">1단계 · 기획/설계 계약</h2>
+            <select id="wb-d-status" class="role-select" aria-label="1단계 상태">
+              <option value="DRAFT">DRAFT</option>
+              <option value="VERIFIED">VERIFIED</option>
+              <option value="LOCKED">LOCKED</option>
+            </select>
+          </div>
+          <div class="wb-form-grid">
+            <label class="wb-field"><span>프로젝트명</span><input id="wb-d-name" class="wb-input" type="text" /></label>
+            <label class="wb-field"><span>장르</span><input id="wb-d-genre" class="wb-input" type="text" /></label>
+            <label class="wb-field"><span>대상 엔진</span>
+              <select id="wb-d-engine" class="wb-input">
+                <option value="threejs">Web / Three.js</option>
+                <option value="canvas2d">Web / Canvas2D</option>
+                <option value="godot4">Godot 4</option>
+              </select>
+            </label>
+            <label class="wb-field"><span>차원</span>
+              <select id="wb-d-dim" class="wb-input">
+                <option value="2d">2D</option>
+                <option value="3d">3D</option>
+              </select>
+            </label>
+          </div>
+          <label class="wb-field"><span>아트 스타일 락 (Art Bible)</span><input id="wb-d-style" class="wb-input" type="text" /></label>
+          <label class="wb-field"><span>핵심 루프</span><textarea id="wb-d-loop" class="wb-textarea" rows="2"></textarea></label>
+          <label class="wb-field"><span>대상 플레이어</span><input id="wb-d-audience" class="wb-input" type="text" /></label>
+          <label class="wb-field"><span>핵심 엔티티 ID (쉼표/줄바꿈 구분)</span><textarea id="wb-d-entities" class="wb-textarea" rows="2"></textarea></label>
+          <label class="wb-field"><span>금지 사항 (Non-Goals · 줄바꿈 구분)</span><textarea id="wb-d-nongoals" class="wb-textarea" rows="3"></textarea></label>
+        </div>
+        <div class="panel wb-card">
+          <div class="wb-card-head">
+            <h3 class="step-title">발주 프롬프트 · 결과 JSON 검증</h3>
+            <button type="button" id="wb-d-copy-prompt" class="btn btn-primary btn-sm">발주 프롬프트 복사</button>
+          </div>
+          <textarea id="wb-d-prompt" class="prompt-output wb-prompt-out" readonly rows="10" aria-label="1단계 발주 프롬프트"></textarea>
+          <label class="wb-field wb-mt"><span>AI가 반환한 기획 JSON 붙여넣기</span>
+            <textarea id="wb-d-ai-input" class="wb-textarea" rows="5" placeholder='{"projectName":"...","genre":"...","dimension":"2d","coreLoop":"...","entities":[],"nonGoals":[]}'></textarea>
+          </label>
+          <div class="wb-action-row">
+            <button type="button" id="wb-d-verify-btn" class="btn btn-secondary btn-sm">기획 JSON 검증 실행</button>
+          </div>
+          <div id="wb-d-report" class="wb-report-box"></div>
+          <div id="wb-d-fix-box" class="wb-fix-box" hidden>
+            <button type="button" id="wb-d-copy-fix" class="btn btn-primary btn-sm">원클릭 보정 지시문 복사</button>
+            <textarea id="wb-d-fix-output" class="prompt-output wb-fix-out" readonly rows="5" aria-label="1단계 보정 지시문"></textarea>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Station 2: Asset Studio (existing 3-tab app preserved intact) -->
+    <div id="station-panel-assets" class="wb-station-panel" role="tabpanel" aria-labelledby="wb-st-assets">
+      <div id="wb-asset-studio-bar" class="wb-asset-bar">
+        <div class="wb-asset-bar-top">
+          <label class="wb-inline-field"><span>에셋 유형</span>
+            <select id="wb-asset-category" class="role-select">
+              <option value="character_playable">캐릭터(플레이어블)</option>
+              <option value="character_npc">캐릭터(적군·NPC)</option>
+              <option value="equipment">장비·아이템 파츠</option>
+              <option value="prop_tile">환경 프롭·타일/배경</option>
+              <option value="ui_icon">UI 아이콘</option>
+            </select>
+          </label>
+          <label class="wb-inline-field"><span>2단계 상태</span>
+            <select id="wb-a-status" class="role-select" aria-label="2단계 상태">
+              <option value="DRAFT">DRAFT</option>
+              <option value="VERIFIED">VERIFIED</option>
+              <option value="LOCKED">LOCKED</option>
+            </select>
+          </label>
+        </div>
+        <details class="wb-reg-details">
+          <summary>프로젝트 에셋 ID 레지스트리 (4단계·5단계 교차 참조용)</summary>
+          <div class="wb-reg-add">
+            <input id="wb-reg-id" class="wb-input" type="text" placeholder="에셋 ID (예: goblin_scout)" aria-label="에셋 ID" />
+            <input id="wb-reg-label" class="wb-input" type="text" placeholder="설명 (예: 고블린 정찰병)" aria-label="에셋 설명" />
+            <input id="wb-reg-anims" class="wb-input" type="text" placeholder="동작 키 (예: idle, walk, hit)" aria-label="동작 키" />
+            <button type="button" id="wb-reg-add-btn" class="btn btn-secondary btn-sm">등록</button>
+          </div>
+          <ul id="wb-reg-list" class="wb-reg-list"></ul>
+        </details>
+      </div>
 
     <div class="app-tabs" role="tablist" aria-label="도구 탭">
       <button type="button" role="tab" id="tab-prompt" class="app-tab is-active" aria-selected="true" aria-controls="panel-prompt">프롬프트 만들기</button>
@@ -942,22 +1085,178 @@
         </section>
       </div>
     </section>
+    </div><!-- /station-panel-assets -->
+
+    <!-- Station 3: System & Logic -->
+    <section id="station-panel-logic" class="wb-station-panel" role="tabpanel" aria-labelledby="wb-st-logic" hidden>
+      <div class="wb-grid">
+        <div class="panel wb-card">
+          <div class="wb-card-head">
+            <h2 class="step-title">3단계 · 시스템/로직 계약</h2>
+            <select id="wb-l-status" class="role-select" aria-label="3단계 상태">
+              <option value="DRAFT">DRAFT</option>
+              <option value="VERIFIED">VERIFIED</option>
+              <option value="LOCKED">LOCKED</option>
+            </select>
+          </div>
+          <label class="wb-field"><span>FSM 상태 목록 (쉼표/줄바꿈 구분)</span><input id="wb-l-states" class="wb-input" type="text" /></label>
+          <label class="wb-field"><span>상태 전이 규칙 (줄바꿈 구분)</span><textarea id="wb-l-trans" class="wb-textarea" rows="5"></textarea></label>
+          <label class="wb-field"><span>핵심 수식 (전투·경제·드랍)</span><textarea id="wb-l-formulas" class="wb-textarea" rows="3"></textarea></label>
+          <label class="wb-field"><span>순수 로직 분리 규칙</span><textarea id="wb-l-pure" class="wb-textarea" rows="2"></textarea></label>
+        </div>
+        <div class="panel wb-card">
+          <div class="wb-card-head">
+            <h3 class="step-title">발주 프롬프트 · FSM/수식 자동 검증</h3>
+            <button type="button" id="wb-l-copy-prompt" class="btn btn-primary btn-sm">발주 프롬프트 복사</button>
+          </div>
+          <textarea id="wb-l-prompt" class="prompt-output wb-prompt-out" readonly rows="10" aria-label="3단계 발주 프롬프트"></textarea>
+          <label class="wb-field wb-mt"><span>AI가 반환한 로직/밸런스 JSON 붙여넣기</span>
+            <textarea id="wb-l-ai-input" class="wb-textarea" rows="5" placeholder='{"initialState":"idle","states":["idle","walk"],"transitions":[{"from":"idle","to":"walk"}],"dropTable":[{"id":"a","probability":0.7},{"id":"b","probability":0.3}]}'></textarea>
+          </label>
+          <div class="wb-action-row">
+            <button type="button" id="wb-l-verify-btn" class="btn btn-secondary btn-sm">로직 JSON 검증 실행</button>
+          </div>
+          <div id="wb-l-report" class="wb-report-box"></div>
+          <div id="wb-l-fix-box" class="wb-fix-box" hidden>
+            <button type="button" id="wb-l-copy-fix" class="btn btn-primary btn-sm">원클릭 보정 지시문 복사</button>
+            <textarea id="wb-l-fix-output" class="prompt-output wb-fix-out" readonly rows="5" aria-label="3단계 보정 지시문"></textarea>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Station 4: World & Content -->
+    <section id="station-panel-world" class="wb-station-panel" role="tabpanel" aria-labelledby="wb-st-world" hidden>
+      <div class="wb-grid">
+        <div class="panel wb-card">
+          <div class="wb-card-head">
+            <h2 class="step-title">4단계 · 레벨/콘텐츠 그래프</h2>
+            <select id="wb-w-status" class="role-select" aria-label="4단계 상태">
+              <option value="DRAFT">DRAFT</option>
+              <option value="VERIFIED">VERIFIED</option>
+              <option value="LOCKED">LOCKED</option>
+            </select>
+          </div>
+          <label class="wb-field"><span>존/스테이지 목록 (쉼표/줄바꿈 구분)</span><input id="wb-w-zones" class="wb-input" type="text" /></label>
+          <label class="wb-field"><span>존 연결 관계 (줄바꿈 구분)</span><textarea id="wb-w-conns" class="wb-textarea" rows="4"></textarea></label>
+          <label class="wb-field"><span>스폰/드랍 메모</span><textarea id="wb-w-spawns" class="wb-textarea" rows="3"></textarea></label>
+          <label class="wb-field"><span>이벤트/대사 트리 메모</span><textarea id="wb-w-dialogues" class="wb-textarea" rows="3"></textarea></label>
+        </div>
+        <div class="panel wb-card">
+          <div class="wb-card-head">
+            <h3 class="step-title">발주 프롬프트 · 고립 존/미등록 에셋 검출</h3>
+            <button type="button" id="wb-w-copy-prompt" class="btn btn-primary btn-sm">발주 프롬프트 복사</button>
+          </div>
+          <textarea id="wb-w-prompt" class="prompt-output wb-prompt-out" readonly rows="10" aria-label="4단계 발주 프롬프트"></textarea>
+          <label class="wb-field wb-mt"><span>AI가 반환한 월드/테이블 JSON 붙여넣기</span>
+            <textarea id="wb-w-ai-input" class="wb-textarea" rows="5" placeholder='{"startZone":"hub_village","zones":[{"id":"hub_village","exits":[],"spawns":[]}],"dialogues":{}}'></textarea>
+          </label>
+          <div class="wb-action-row">
+            <button type="button" id="wb-w-verify-btn" class="btn btn-secondary btn-sm">레벨 JSON 검증 실행</button>
+          </div>
+          <div id="wb-w-report" class="wb-report-box"></div>
+          <div id="wb-w-fix-box" class="wb-fix-box" hidden>
+            <button type="button" id="wb-w-copy-fix" class="btn btn-primary btn-sm">원클릭 보정 지시문 복사</button>
+            <textarea id="wb-w-fix-output" class="prompt-output wb-fix-out" readonly rows="5" aria-label="4단계 보정 지시문"></textarea>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Station 5: QA & Regression -->
+    <section id="station-panel-qa" class="wb-station-panel" role="tabpanel" aria-labelledby="wb-st-qa" hidden>
+      <div class="wb-grid">
+        <div class="panel wb-card">
+          <div class="wb-card-head">
+            <h2 class="step-title">5단계 · QA/밸런스 교차 검수</h2>
+            <select id="wb-q-status" class="role-select" aria-label="5단계 상태">
+              <option value="DRAFT">DRAFT</option>
+              <option value="VERIFIED">VERIFIED</option>
+              <option value="LOCKED">LOCKED</option>
+            </select>
+          </div>
+          <div class="wb-form-grid">
+            <label class="wb-field"><span>목표 프레임 예산 (ms)</span><input id="wb-q-budget" class="wb-input" type="number" step="0.1" min="1" /></label>
+            <label class="wb-field"><span>측정 최대 지연 (ms)</span><input id="wb-q-hitch" class="wb-input" type="number" step="0.1" min="0" /></label>
+          </div>
+          <div class="wb-field"><span>전후 스크린샷 · 육안 검수 체크리스트</span>
+            <ul id="wb-q-checklist" class="wb-checklist"></ul>
+          </div>
+          <label class="wb-field"><span>발견된 이슈 메모</span><textarea id="wb-q-notes" class="wb-textarea" rows="3" placeholder="예: 3단계 attack 전이 직후 발바닥 2px 뜸"></textarea></label>
+          <div class="wb-action-row">
+            <button type="button" id="wb-q-run-btn" class="btn btn-primary btn-sm">1~4단계 교차 무결성 검사 실행</button>
+          </div>
+        </div>
+        <div class="panel wb-card">
+          <div class="wb-card-head">
+            <h3 class="step-title">교차 참조 결과 · 수정 발주 프롬프트</h3>
+            <button type="button" id="wb-q-copy-fix" class="btn btn-primary btn-sm">수정 발주 프롬프트 복사</button>
+          </div>
+          <div id="wb-q-report" class="wb-report-box"></div>
+          <textarea id="wb-q-fix-output" class="prompt-output wb-prompt-out wb-mt" readonly rows="10" aria-label="5단계 수정 발주 프롬프트"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- Station 6: Export & Release -->
+    <section id="station-panel-release" class="wb-station-panel" role="tabpanel" aria-labelledby="wb-st-release" hidden>
+      <div class="wb-grid">
+        <div class="panel wb-card">
+          <div class="wb-card-head">
+            <h2 class="step-title">6단계 · 빌드/출고 번들</h2>
+            <select id="wb-r-status" class="role-select" aria-label="6단계 상태">
+              <option value="DRAFT">DRAFT</option>
+              <option value="VERIFIED">VERIFIED</option>
+              <option value="LOCKED">LOCKED</option>
+            </select>
+          </div>
+          <div id="wb-r-warn" class="inline-notice is-warn" hidden></div>
+          <div class="wb-form-grid">
+            <label class="wb-field"><span>목표 릴리즈 버전</span><input id="wb-r-version" class="wb-input" type="text" placeholder="0.1.0" /></label>
+          </div>
+          <label class="wb-field"><span>출고 비고</span><textarea id="wb-r-note" class="wb-textarea" rows="2"></textarea></label>
+          <div class="wb-summary-pair">
+            <div><strong>포함(VERIFIED/LOCKED):</strong> <span id="wb-r-included">없음</span></div>
+            <div><strong>미검수(DRAFT):</strong> <span id="wb-r-unverified">없음</span></div>
+          </div>
+          <div class="wb-field wb-mt"><span>대상 엔진 디렉터리 매니페스트</span>
+            <ul id="wb-r-manifest" class="wb-manifest-list"></ul>
+          </div>
+          <div class="wb-action-row">
+            <button type="button" id="wb-r-export-bundle" class="btn btn-primary btn-sm">project-bundle.json 내보내기</button>
+            <button type="button" id="wb-r-export-project" class="btn btn-secondary btn-sm">전체 project.json 저장</button>
+          </div>
+        </div>
+        <div class="panel wb-card">
+          <div class="wb-card-head">
+            <h3 class="step-title">엔진 최종 연동 지시문</h3>
+            <button type="button" id="wb-r-copy-prompt" class="btn btn-primary btn-sm">최종 지시문 복사</button>
+          </div>
+          <textarea id="wb-r-prompt" class="prompt-output wb-prompt-out" readonly rows="13" aria-label="최종 연동 지시문"></textarea>
+        </div>
+      </div>
+    </section>
   </div>
 
-  <script src="src/color-metrics.js?v=0.7.0"></script>
-  <script src="src/analysis-cache.js?v=0.7.0"></script>
-  <script src="src/image-inspector.js?v=0.7.0"></script>
-  <script src="src/state.js?v=0.7.0"></script>
-  <script src="src/parser.js?v=0.7.0"></script>
-  <script src="src/rules.js?v=0.7.0"></script>
-  <script src="src/assembler.js?v=0.7.0"></script>
-  <script src="src/storage.js?v=0.7.0"></script>
-  <script src="src/asset-processor.js?v=0.7.0"></script>
-  <script src="src/asset-quality.js?v=0.7.0"></script>
-  <script src="src/model3d-inspector.js?v=0.7.0"></script>
-  <script src="src/asset-handoff.js?v=0.7.0"></script>
-  <script src="src/app.js?v=0.7.0"></script>
-  <script src="src/processor-ui.js?v=0.7.0"></script>
-  <script src="src/diagnostics-ui.js?v=0.7.0"></script>
+  <script src="src/color-metrics.js?v=1.0.0"></script>
+  <script src="src/analysis-cache.js?v=1.0.0"></script>
+  <script src="src/image-inspector.js?v=1.0.0"></script>
+  <script src="src/state.js?v=1.0.0"></script>
+  <script src="src/parser.js?v=1.0.0"></script>
+  <script src="src/rules.js?v=1.0.0"></script>
+  <script src="src/assembler.js?v=1.0.0"></script>
+  <script src="src/storage.js?v=1.0.0"></script>
+  <script src="src/core-manifest.js?v=1.0.0"></script>
+  <script src="src/core-intent.js?v=1.0.0"></script>
+  <script src="src/core-persistence.js?v=1.0.0"></script>
+  <script src="src/station-verifiers.js?v=1.0.0"></script>
+  <script src="src/asset-processor.js?v=1.0.0"></script>
+  <script src="src/asset-quality.js?v=1.0.0"></script>
+  <script src="src/model3d-inspector.js?v=1.0.0"></script>
+  <script src="src/asset-handoff.js?v=1.0.0"></script>
+  <script src="src/app.js?v=1.0.0"></script>
+  <script src="src/processor-ui.js?v=1.0.0"></script>
+  <script src="src/diagnostics-ui.js?v=1.0.0"></script>
+  <script src="src/workbench-ui.js?v=1.0.0"></script>
 </body>
 </html>

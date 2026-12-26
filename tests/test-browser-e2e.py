@@ -1565,7 +1565,58 @@ def main():
                 )
                 page.set_viewport_size({"width": 1280, "height": 900})
 
-            # Reset prompt tab storage clean before ZIP smoke test
+            # Reset prompt tab storage clean before v1.0 workbench check
+            page.click("#tab-prompt")
+
+            # --- 10e. v1.0 Workbench 6-station, save/checkpoint, verifiers ---
+            station_count = page.locator("#wb-station-nav [role='tab']").count()
+            record("E2E-31 v1.0 Workbench exposes 6 station tabs while keeping 3 asset-studio tabs", station_count == 6 and page.locator(".app-tabs [role='tab']").count() == 3)
+
+            # Switch to Stage 1 Design, mutate project name, verify dirty badge & Ctrl+S
+            page.click("#wb-st-design")
+            page.fill("#wb-d-name", "워크벤치 테스트 프로젝트")
+            dirty_txt = page.locator("#wb-save-status").inner_text()
+            page.keyboard.press("Control+s")
+            page.wait_for_timeout(80)
+            saved_txt = page.locator("#wb-save-status").inner_text()
+            record("E2E-32 v1.0 Dirty badge turns dirty on edit and clears on Ctrl+S", ("저장 안 됨" in dirty_txt) and ("저장됨" in saved_txt), f"dirty={dirty_txt}, saved={saved_txt}")
+
+            # Checkpoint create -> mutate -> restore 100%
+            page.click("#wb-checkpoint-drawer-btn")
+            page.fill("#wb-cp-memo", "테스트 기준점")
+            page.click("#wb-cp-create-btn")
+            page.fill("#wb-d-name", "덮어쓴 이름")
+            page.locator("#wb-cp-list .wb-cp-item button:has-text('복원')").first.click()
+            restored_name = page.input_value("#wb-d-name")
+            record("E2E-33 v1.0 Checkpoint create -> mutate -> restore recovers exact state", restored_name == "워크벤치 테스트 프로젝트", f"restored={restored_name}")
+            page.click("#wb-cp-close-btn")
+
+            # Stage 3 Logic verifier detects orphan state & prob sum error
+            page.click("#wb-st-logic")
+            page.fill("#wb-l-ai-input", '{"initialState":"idle","states":["idle","walk","orphan"],"transitions":[{"from":"idle","to":"walk"}],"dropTable":[{"id":"a","probability":0.4}]}')
+            page.click("#wb-l-verify-btn")
+            l_report = page.locator("#wb-l-report").inner_text()
+            l_fix_vis = page.locator("#wb-l-fix-box").is_visible()
+            record("E2E-34 v1.0 Stage 3 verifier flags orphan state + prob sum and builds diff fix prompt", ("도달 불가" in l_report) and ("확률 합계" in l_report) and l_fix_vis, l_report[:120])
+
+            # Stage 4 World verifier detects isolated zone & unregistered asset ID
+            page.click("#wb-st-world")
+            page.fill("#wb-w-ai-input", '{"startZone":"hub_village","zones":[{"id":"hub_village","exits":[],"spawns":[{"assetId":"unreg_boss","rate":1}]},{"id":"lost_isle","exits":[],"spawns":[]}],"dialogues":{}}')
+            page.click("#wb-w-verify-btn")
+            w_report = page.locator("#wb-w-report").inner_text()
+            record("E2E-35 v1.0 Stage 4 verifier flags isolated zone & unregistered asset ID", ("고립된 존" in w_report) and ("미등록 에셋" in w_report), w_report[:120])
+
+            # Stage 5 QA & Stage 6 Release view render cleanly & mobile 0px overflow
+            page.click("#wb-st-qa")
+            page.click("#wb-q-run-btn")
+            page.click("#wb-st-release")
+            r_warn_vis = page.locator("#wb-r-warn").is_visible()
+            page.set_viewport_size({"width": 375, "height": 812})
+            page.wait_for_timeout(120)
+            wb_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+            page.set_viewport_size({"width": 1280, "height": 900})
+            record("E2E-36 v1.0 Stage 6 warns on unverified stations and mobile has 0px overflow", r_warn_vis and wb_overflow <= 1, f"warn={r_warn_vis}, overflow={wb_overflow}px")
+            page.click("#wb-st-assets")
             page.click("#tab-prompt")
 
             # --- 10f. Extracted ZIP smoke test in Korean + space path ---

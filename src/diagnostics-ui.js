@@ -1219,6 +1219,9 @@
   }
 
   function switchTab(nextTab) {
+    if (CPT.workbench && typeof CPT.workbench.ensureAssetsStation === "function") {
+      CPT.workbench.ensureAssetsStation();
+    }
     var target = nextTab === "processor" || nextTab === "diagnostics" ? nextTab : "prompt";
     state.activeTab = target;
 

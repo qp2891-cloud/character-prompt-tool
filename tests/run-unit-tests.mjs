@@ -14,6 +14,10 @@ const assetProcessor = require("../src/asset-processor.js");
 const assetHandoff = require("../src/asset-handoff.js");
 const assetQuality = require("../src/asset-quality.js");
 const model3dInspector = require("../src/model3d-inspector.js");
+const coreManifest = require("../src/core-manifest.js");
+const coreIntent = require("../src/core-intent.js");
+const corePersistence = require("../src/core-persistence.js");
+const stationVerifiers = require("../src/station-verifiers.js");
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1770,4 +1774,165 @@ test("v0.7 nearest-opaque-pixel snap warns on floating socket and injects snap J
   assert.match(fixPrompt, /"rarm":\[0\.35,0\.5\]/);
   assert.match(fixPrompt, /3줄로 복창/);
   assert.doesNotMatch(fixPrompt, FORBIDDEN_TOOL_RE);
+});
+
+// --- v1.0 Game Dev Workbench Tests ---
+
+test("v1.0 project.json export/import round-trip preserves all 6 stations and rejects malformed JSON", () => {
+  const proj = coreManifest.createDefaultProject();
+  proj.meta.name = "폐허 탐사 프로토타입";
+  proj.meta.dimension = "3d";
+  proj.meta.engine = "godot4";
+  proj.stationStatus.design = "VERIFIED";
+  proj.stations.assets.registry.push({ id: "ruins_pillar", label: "폐허 기둥", category: "prop_tile", animKeys: [] });
+  proj.stations.qa.maxHitchMs = 14.2;
+
+  const json = coreManifest.exportProjectJson(proj);
+  const res = coreManifest.importProjectJson(json);
+  assert.equal(res.ok, true);
+  assert.equal(res.project.meta.name, "폐허 탐사 프로토타입");
+  assert.equal(res.project.meta.engine, "godot4");
+  assert.equal(res.project.meta.dimension, "3d");
+  assert.equal(res.project.stationStatus.design, "VERIFIED");
+  assert.ok(res.project.stations.assets.registry.some((r) => r.id === "ruins_pillar"));
+  assert.equal(res.project.stations.qa.maxHitchMs, 14.2);
+
+  assert.equal(coreManifest.importProjectJson("{bad json").ok, false);
+  assert.equal(coreManifest.importProjectJson("[]").ok, false);
+});
+
+test("v1.0 Intent-Lock Header & Echo-Before-Execute inject cleanly into all lifecycle prompts", () => {
+  const proj = coreManifest.createDefaultProject();
+  const bundle = stationVerifiers.buildReleaseBundle(proj);
+  const prompts = [
+    coreIntent.buildDesignPrompt(proj),
+    coreIntent.buildLogicPrompt(proj),
+    coreIntent.buildWorldPrompt(proj),
+    coreIntent.buildQaFixPrompt(proj, { issues: [{ severity: "warn", message: "테스트 이슈" }] }),
+    coreIntent.buildReleasePrompt(proj, bundle)
+  ];
+  for (const p of prompts) {
+    assert.match(p, /\[INTENT-LOCK HEADER — 절대 변경 금지\]/);
+    assert.match(p, /\[실행 전 복창 게이트 \(Echo-Before-Execute\)\]/);
+    assert.doesNotMatch(p, FORBIDDEN_TOOL_RE);
+  }
+});
+
+test("v1.0 verifiers catch Design contradiction, Logic orphan/prob sum/impure, World isolated/unregistered/dialogue, and QA cross-checks", () => {
+  const proj = coreManifest.createDefaultProject();
+
+  // Stage 1 contradiction: 3d + canvas2d
+  const dRep = stationVerifiers.verifyDesignJson({
+    projectName: "Test", genre: "Action", dimension: "3d", engine: "canvas2d", coreLoop: "loop", entities: ["hero"], nonGoals: ["none"]
+  }, proj);
+  assert.equal(dRep.ok, false);
+  assert.ok(dRep.issues.some((i) => i.code === "DIM_ENGINE_CONFLICT"));
+
+  // Stage 3: orphan state + negative formula + prob sum error + DOM usage
+  const lRep = stationVerifiers.verifyLogicJson({
+    initialState: "idle",
+    states: ["idle", "walk", "ghost_state"],
+    transitions: [{ from: "idle", to: "walk" }],
+    formulas: [{ name: "dmg", min: -5, max: 10 }],
+    dropTable: [{ id: "a", probability: 0.4 }, { id: "b", probability: 0.2 }],
+    usesDomOrRenderer: true
+  });
+  assert.equal(lRep.ok, false);
+  assert.ok(lRep.issues.some((i) => i.code === "ORPHAN_STATE"));
+  assert.ok(lRep.issues.some((i) => i.code === "NEGATIVE_FORMULA"));
+  assert.ok(lRep.issues.some((i) => i.code === "PROB_SUM_ERROR"));
+  assert.ok(lRep.issues.some((i) => i.code === "IMPURE_LOGIC"));
+
+  // Stage 4: isolated zone + unregistered asset ID + missing dialogue transition key
+  const wRep = stationVerifiers.verifyWorldJson({
+    startZone: "hub_village",
+    zones: [
+      { id: "hub_village", exits: ["forest_gate"], spawns: [{ assetId: "missing_dragon", rate: 1 }] },
+      { id: "forest_gate", exits: [], spawns: [{ assetId: "slime_enemy", rate: 1 }] },
+      { id: "secret_island", exits: [], spawns: [] }
+    ],
+    dialogues: {
+      dlg_start: { text: "안녕", next: "dlg_missing" }
+    }
+  }, proj);
+  assert.equal(wRep.ok, false);
+  assert.ok(wRep.issues.some((i) => i.code === "ISOLATED_ZONE"));
+  assert.ok(wRep.issues.some((i) => i.code === "UNREGISTERED_ASSET"));
+  assert.ok(wRep.issues.some((i) => i.code === "MISSING_DIALOGUE_KEY"));
+
+  // Stage 5: cross-stage integrity finds missing anim key & world issues
+  proj.stations.logic.fsmStates = ["idle", "glide_unregistered"];
+  proj.stations.world.aiResultText = JSON.stringify({
+    startZone: "hub_village",
+    zones: [{ id: "hub_village", exits: [], spawns: [{ assetId: "ghost_npc", rate: 1 }] }]
+  });
+  const qRep = stationVerifiers.verifyCrossStageIntegrity(proj);
+  assert.equal(qRep.ok, false);
+  assert.ok(qRep.issues.some((i) => i.code === "MISSING_ANIM_KEY"));
+  assert.ok(qRep.issues.some((i) => i.code === "WORLD_UNREGISTERED_ASSET"));
+
+  // Stage 6: release bundle includes ONLY VERIFIED/LOCKED
+  proj.stationStatus.design = "VERIFIED";
+  proj.stationStatus.assets = "LOCKED";
+  proj.stationStatus.logic = "DRAFT";
+  const bundle = stationVerifiers.buildReleaseBundle(proj);
+  assert.deepEqual(bundle.includedStations, ["design", "assets"]);
+  assert.ok(bundle.unverifiedStations.includes("logic"));
+  assert.equal(bundle.hasWarnings, true);
+});
+
+test("v1.0 persistence handles dirty flags, 15-slot checkpoints, restore, auto-backup, and QuotaExceeded binary stripping", () => {
+  const mem = makeMemoryStorage(false);
+  const pm = corePersistence.createPersistenceManager({
+    storage: mem,
+    isAutoSaveEnabled: () => true,
+    debounceMs: 50
+  });
+
+  const proj = coreManifest.createDefaultProject();
+  proj.meta.name = "원본 상태";
+  pm.markDirty(proj);
+  assert.equal(pm.isDirty(), true);
+
+  pm.saveNow(proj, false);
+  assert.equal(pm.isDirty(), false);
+  assert.ok(pm.getLastSavedAt() > 0);
+
+  // Create checkpoint -> mutate -> restore 100%
+  const cp = pm.createCheckpoint(proj, "초기 설계");
+  proj.meta.name = "변경된 상태";
+  proj.stationStatus.logic = "VERIFIED";
+  pm.createAutoBackupBeforeOverwrite(proj, "파일 불러오기");
+  assert.equal(pm.listCheckpoints().length, 2);
+
+  const restored = pm.restoreCheckpoint(cp.id);
+  assert.equal(restored.meta.name, "원본 상태");
+  assert.equal(restored.stationStatus.logic, "DRAFT");
+
+  // 15-slot circular limit
+  for (let i = 0; i < 20; i++) {
+    pm.createCheckpoint(proj, `snap_${i}`);
+  }
+  assert.equal(pm.listCheckpoints().length, 15);
+  assert.equal(pm.listCheckpoints()[0].memo, "snap_19");
+
+  // QuotaExceededError strips data:image/ binaries without crashing
+  const tinyStore = makeMemoryStorage(true, 2600);
+  const pmQuota = corePersistence.createPersistenceManager({
+    storage: tinyStore,
+    isAutoSaveEnabled: () => true,
+    debounceMs: 10
+  });
+  const bigProj = coreManifest.createDefaultProject();
+  bigProj.stations.assets.studioSnapshot = {
+    previewUrl: "data:image/png;base64," + "A".repeat(4000),
+    activeMode: "walk"
+  };
+  const saveRes = pmQuota.saveNow(bigProj, true);
+  assert.equal(saveRes.ok, true);
+  assert.equal(saveRes.stripped, true);
+  assert.equal(pmQuota.getQuotaWarning(), true);
+  const loaded = pmQuota.loadFromStorage();
+  assert.equal(loaded.stations.assets.studioSnapshot.previewUrl, "");
+  assert.equal(loaded.stations.assets.studioSnapshot.activeMode, "walk");
 });
