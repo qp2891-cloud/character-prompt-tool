@@ -1,0 +1,537 @@
+(function (root, factory) {
+  "use strict";
+  var api = factory();
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.CPT = root.CPT || {};
+    root.CPT.assetProcessor = api;
+  }
+})(typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : this, function () {
+  "use strict";
+
+  var SQRT3 = Math.sqrt(3);
+
+  var PRESET_BACKGROUNDS = {
+    checker: { id: "checker", label: "투명 격자", color: null },
+    dark: { id: "dark", label: "어두운 빗길/폐허", color: "#181D24" },
+    concrete: { id: "concrete", label: "젖은 콘크리트", color: "#3A3E42" },
+    day: { id: "day", label: "밝은 햇빛/낮", color: "#B8C2CC" }
+  };
+
+  function clampByte(n) {
+    return Math.max(0, Math.min(255, Math.round(Number(n) || 0)));
+  }
+
+  function colorDistanceRgb(r1, g1, b1, r2, g2, b2) {
+    var dr = r1 - r2;
+    var dg = g1 - g2;
+    var db = b1 - b2;
+    return Math.sqrt(dr * dr + dg * dg + db * db);
+  }
+
+  /**
+   * Samples the 4 corner pixels and returns their average RGB color.
+   * Ignores already transparent corners; reports allTransparent if none are opaque.
+   */
+  function sampleCornerBackgroundColor(rgba, width, height) {
+    if (!rgba || !width || !height) {
+      return { r: 255, g: 255, b: 255, allTransparent: true };
+    }
+    var coords = [
+      [0, 0],
+      [width - 1, 0],
+      [0, height - 1],
+      [width - 1, height - 1]
+    ];
+    var sumR = 0;
+    var sumG = 0;
+    var sumB = 0;
+    var count = 0;
+
+    for (var i = 0; i < coords.length; i++) {
+      var x = coords[i][0];
+      var y = coords[i][1];
+      var idx = (y * width + x) * 4;
+      if (rgba[idx + 3] >= 16) {
+        sumR += rgba[idx];
+        sumG += rgba[idx + 1];
+        sumB += rgba[idx + 2];
+        count += 1;
+      }
+    }
+
+    if (count === 0) {
+      return { r: 255, g: 255, b: 255, allTransparent: true };
+    }
+    return {
+      r: clampByte(sumR / count),
+      g: clampByte(sumG / count),
+      b: clampByte(sumB / count),
+      allTransparent: false
+    };
+  }
+
+  /**
+   * Border-seeded BFS Flood-Fill background removal.
+   * NEVER replaces matching colors enclosed inside character outlines (protects ivory armor / pale skin).
+   * Non-destructive: returns a new Uint8ClampedArray copy.
+   */
+  function floodFillRemoveBackground(srcRgba, width, height, options) {
+    var opts = options || {};
+    var out = new Uint8ClampedArray(srcRgba);
+    var total = width * height;
+    var target = opts.targetColor || sampleCornerBackgroundColor(srcRgba, width, height);
+    var enabled = opts.enabled !== false;
+
+    if (!enabled || total === 0) {
+      return { data: out, removedCount: 0, targetColor: target };
+    }
+
+    var tol = Math.max(0, Math.min(80, Number(opts.tolerance) || 0));
+    var threshold = tol === 0 ? 0 : tol * SQRT3;
+    var cleanEdge = opts.cleanEdge !== false;
+
+    var tr = target.r;
+    var tg = target.g;
+    var tb = target.b;
+
+    var visited = new Uint8Array(total);
+    var removed = new Uint8Array(total);
+    var queue = new Int32Array(total);
+    var head = 0;
+    var tail = 0;
+    var removedCount = 0;
+
+    function isBackgroundMatch(pixelIdx) {
+      var o = pixelIdx * 4;
+      var a = out[o + 3];
+      if (a === 0) return true;
+      var dist = colorDistanceRgb(out[o], out[o + 1], out[o + 2], tr, tg, tb);
+      return dist <= threshold;
+    }
+
+    function enqueueIfMatch(x, y) {
+      var idx = y * width + x;
+      if (visited[idx]) return;
+      visited[idx] = 1;
+      if (isBackgroundMatch(idx)) {
+        queue[tail++] = idx;
+      }
+    }
+
+    // Seed strictly from the 4 outer borders
+    for (var bx = 0; bx < width; bx++) {
+      enqueueIfMatch(bx, 0);
+      if (height > 1) enqueueIfMatch(bx, height - 1);
+    }
+    for (var by = 1; by < height - 1; by++) {
+      enqueueIfMatch(0, by);
+      if (width > 1) enqueueIfMatch(width - 1, by);
+    }
+
+    while (head < tail) {
+      var cur = queue[head++];
+      var o = cur * 4;
+      if (out[o + 3] !== 0) {
+        out[o + 3] = 0;
+        removedCount += 1;
+      }
+      removed[cur] = 1;
+
+      var cx = cur % width;
+      var cy = (cur - cx) / width;
+
+      if (cx > 0) enqueueIfMatch(cx - 1, cy);
+      if (cx + 1 < width) enqueueIfMatch(cx + 1, cy);
+      if (cy > 0) enqueueIfMatch(cx, cy - 1);
+      if (cy + 1 < height) enqueueIfMatch(cx, cy + 1);
+    }
+
+    // Optional 1px edge halo cleanup on remaining foreground pixels adjacent to removed background
+    if (cleanEdge && removedCount > 0) {
+      var haloThreshold = Math.max(threshold + 18, threshold * 1.45);
+      for (var y = 0; y < height; y++) {
+        for (var x = 0; x < width; x++) {
+          var idx = y * width + x;
+          if (removed[idx]) continue;
+          var p = idx * 4;
+          var alpha = out[p + 3];
+          if (alpha === 0) continue;
+
+          var touchesRemoved =
+            (x > 0 && removed[idx - 1]) ||
+            (x + 1 < width && removed[idx + 1]) ||
+            (y > 0 && removed[idx - width]) ||
+            (y + 1 < height && removed[idx + width]);
+
+          if (!touchesRemoved) continue;
+
+          var dist = colorDistanceRgb(out[p], out[p + 1], out[p + 2], tr, tg, tb);
+          if (alpha < 235 && dist <= haloThreshold) {
+            out[p + 3] = 0;
+            removedCount += 1;
+          } else if (dist <= haloThreshold * 0.9 && alpha < 255) {
+            out[p + 3] = 0;
+            removedCount += 1;
+          } else if (alpha < 180) {
+            // Soft matte fringe touching removed background: gently drop lingering near-transparent halo
+            out[p + 3] = Math.round(alpha * 0.35);
+          } else if (dist <= haloThreshold && tol > 0) {
+            // 1px solid anti-aliased fringe very close to background color
+            out[p + 3] = Math.round(alpha * 0.25);
+          }
+        }
+      }
+    }
+
+    return {
+      data: out,
+      removedCount: removedCount,
+      targetColor: { r: tr, g: tg, b: tb, allTransparent: Boolean(target.allTransparent) }
+    };
+  }
+
+  /**
+   * Computes tight bounding box of non-transparent pixels.
+   */
+  function computeAlphaBoundingBox(rgba, width, height, alphaThreshold) {
+    var thresh = typeof alphaThreshold === "number" ? alphaThreshold : 8;
+    if (!rgba || !width || !height) {
+      return { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0, empty: true };
+    }
+
+    var minX = width;
+    var minY = height;
+    var maxX = -1;
+    var maxY = -1;
+
+    for (var y = 0; y < height; y++) {
+      var rowOff = y * width * 4;
+      for (var x = 0; x < width; x++) {
+        var a = rgba[rowOff + x * 4 + 3];
+        if (a >= thresh) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX < minX || maxY < minY) {
+      return {
+        minX: 0,
+        minY: 0,
+        maxX: width - 1,
+        maxY: height - 1,
+        width: width,
+        height: height,
+        empty: true
+      };
+    }
+
+    return {
+      minX: minX,
+      minY: minY,
+      maxX: maxX,
+      maxY: maxY,
+      width: maxX - minX + 1,
+      height: maxY - minY + 1,
+      empty: false
+    };
+  }
+
+  /**
+   * Calculates output canvas size and destination draw rect for each preset.
+   */
+  function computePlacementRect(srcW, srcH, preset, options) {
+    var opts = options || {};
+    var w = Math.max(1, Number(srcW) || 1);
+    var h = Math.max(1, Number(srcH) || 1);
+
+    if (preset === "trellis_1024") {
+      var outSize = 1024;
+      var margin = Math.round(outSize * 0.08); // ~8% safe margin (82px)
+      var inner = outSize - margin * 2; // 860px
+      var scaleT = Math.min(inner / w, inner / h);
+      var drawWT = Math.max(1, Math.round(w * scaleT));
+      var drawHT = Math.max(1, Math.round(h * scaleT));
+      return {
+        canvasW: outSize,
+        canvasH: outSize,
+        dx: Math.round((outSize - drawWT) / 2),
+        dy: Math.round((outSize - drawHT) / 2),
+        drawW: drawWT,
+        drawH: drawHT,
+        margin: margin
+      };
+    }
+
+    if (preset === "sprite_2d") {
+      var size = Number(opts.spriteSize) || 128;
+      if (size !== 64 && size !== 128 && size !== 256) size = 128;
+      var align = opts.align === "center" ? "center" : "bottom-center";
+      var pad = Math.max(2, Math.round(size * 0.04));
+      var innerW = size - pad * 2;
+      var innerH = align === "bottom-center" ? size - pad : size - pad * 2;
+      var scaleS = Math.min(innerW / w, innerH / h);
+      var drawWS = Math.max(1, Math.round(w * scaleS));
+      var drawHS = Math.max(1, Math.round(h * scaleS));
+      var dxS = Math.round((size - drawWS) / 2);
+      var dyS = align === "bottom-center" ? size - drawHS : Math.round((size - drawHS) / 2);
+      return {
+        canvasW: size,
+        canvasH: size,
+        dx: dxS,
+        dy: dyS,
+        drawW: drawWS,
+        drawH: drawHS,
+        align: align
+      };
+    }
+
+    // "original"
+    return {
+      canvasW: w,
+      canvasH: h,
+      dx: 0,
+      dy: 0,
+      drawW: w,
+      drawH: h
+    };
+  }
+
+  function buildOutputFilename(options) {
+    var opts = options || {};
+    var preset = opts.preset || "trellis_1024";
+    var base;
+    if (preset === "trellis_1024") {
+      base = "asset_trellis_1024";
+    } else if (preset === "sprite_2d") {
+      var sz = Number(opts.spriteSize) || 128;
+      if (sz !== 64 && sz !== 128 && sz !== 256) sz = 128;
+      base = "asset_sprite_" + sz;
+    } else {
+      base = opts.trimEnabled !== false ? "asset_trimmed" : "asset_processed";
+    }
+    if (opts.pixelateEnabled && opts.savePixelated) {
+      var pxH = Number(opts.pixelHeight) || 64;
+      base += "_pixel_" + pxH;
+    }
+    return base + ".png";
+  }
+
+  function buildPixelatedCanvas(srcCanvas, targetPixelHeight) {
+    var srcW = srcCanvas.width;
+    var srcH = srcCanvas.height;
+    var lowH = Math.max(8, Math.min(srcH, Number(targetPixelHeight) || 64));
+    var lowW = Math.max(8, Math.round((srcW * lowH) / srcH));
+
+    var lowCanvas = document.createElement("canvas");
+    lowCanvas.width = lowW;
+    lowCanvas.height = lowH;
+    var lctx = lowCanvas.getContext("2d");
+    lctx.imageSmoothingEnabled = false;
+    lctx.clearRect(0, 0, lowW, lowH);
+    lctx.drawImage(srcCanvas, 0, 0, lowW, lowH);
+
+    var outCanvas = document.createElement("canvas");
+    outCanvas.width = srcW;
+    outCanvas.height = srcH;
+    var octx = outCanvas.getContext("2d");
+    octx.imageSmoothingEnabled = false;
+    octx.clearRect(0, 0, srcW, srcH);
+    octx.drawImage(lowCanvas, 0, 0, lowW, lowH, 0, 0, srcW, srcH);
+
+    return outCanvas;
+  }
+
+  function buildProcessedAssetCanvas(sourceCanvas, config) {
+    var cfg = config || {};
+    var srcW = sourceCanvas.width;
+    var srcH = sourceCanvas.height;
+
+    var workCanvas = document.createElement("canvas");
+    workCanvas.width = srcW;
+    workCanvas.height = srcH;
+    var wctx = workCanvas.getContext("2d", { willReadFrequently: true });
+    wctx.clearRect(0, 0, srcW, srcH);
+    wctx.drawImage(sourceCanvas, 0, 0);
+
+    var imgData = wctx.getImageData(0, 0, srcW, srcH);
+    var sampledColor = sampleCornerBackgroundColor(imgData.data, srcW, srcH);
+    var targetColor = cfg.customTargetColor || sampledColor;
+
+    var resultRgba = imgData.data;
+    var removedCount = 0;
+
+    if (cfg.bgRemoveEnabled !== false) {
+      var ff = floodFillRemoveBackground(imgData.data, srcW, srcH, {
+        enabled: true,
+        targetColor: targetColor,
+        tolerance: typeof cfg.tolerance === "number" ? cfg.tolerance : 24,
+        cleanEdge: cfg.cleanEdge !== false
+      });
+      resultRgba = ff.data;
+      removedCount = ff.removedCount;
+      targetColor = ff.targetColor;
+      var updated = wctx.createImageData(srcW, srcH);
+      updated.data.set(resultRgba);
+      wctx.putImageData(updated, 0, 0);
+    }
+
+    var trimBox = cfg.trimEnabled !== false
+      ? computeAlphaBoundingBox(resultRgba, srcW, srcH, 8)
+      : { minX: 0, minY: 0, maxX: srcW - 1, maxY: srcH - 1, width: srcW, height: srcH, empty: false };
+
+    var placement = computePlacementRect(trimBox.width, trimBox.height, cfg.preset || "trellis_1024", {
+      spriteSize: cfg.spriteSize,
+      align: cfg.align
+    });
+
+    var cleanCanvas = document.createElement("canvas");
+    cleanCanvas.width = placement.canvasW;
+    cleanCanvas.height = placement.canvasH;
+    var cctx = cleanCanvas.getContext("2d");
+    cctx.clearRect(0, 0, placement.canvasW, placement.canvasH);
+    cctx.imageSmoothingEnabled = placement.canvasW !== trimBox.width || placement.canvasH !== trimBox.height;
+    cctx.drawImage(
+      workCanvas,
+      trimBox.minX,
+      trimBox.minY,
+      trimBox.width,
+      trimBox.height,
+      placement.dx,
+      placement.dy,
+      placement.drawW,
+      placement.drawH
+    );
+
+    var pixelatedCanvas = cfg.pixelateEnabled
+      ? buildPixelatedCanvas(cleanCanvas, cfg.pixelHeight || 64)
+      : null;
+
+    return {
+      cleanCanvas: cleanCanvas,
+      pixelatedCanvas: pixelatedCanvas,
+      width: placement.canvasW,
+      height: placement.canvasH,
+      trimBox: trimBox,
+      placement: placement,
+      targetColor: targetColor,
+      sampledCornerColor: sampledColor,
+      removedCount: removedCount
+    };
+  }
+
+  function drawCheckerboard(ctx, width, height, tileSize) {
+    var tile = tileSize || 16;
+    ctx.fillStyle = "#e4e8e6";
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = "#cfd6d2";
+    for (var y = 0; y < height; y += tile) {
+      for (var x = 0; x < width; x += tile) {
+        if (((x / tile) + (y / tile)) % 2 === 0) {
+          ctx.fillRect(x, y, tile, tile);
+        }
+      }
+    }
+  }
+
+  /**
+   * Renders preview stage (test background + processed asset overlay).
+   * Returns fitted draw rect for eyedropper click mapping.
+   */
+  function renderPreviewStage(previewCanvas, assetCanvas, previewOpts) {
+    var opts = previewOpts || {};
+    var pw = previewCanvas.width;
+    var ph = previewCanvas.height;
+    var ctx = previewCanvas.getContext("2d");
+    ctx.clearRect(0, 0, pw, ph);
+
+    if (opts.eyedropperMode) {
+      drawCheckerboard(ctx, pw, ph, 14);
+    } else if (opts.customBgImage) {
+      var bgImg = opts.customBgImage;
+      var bw = bgImg.naturalWidth || bgImg.width || pw;
+      var bh = bgImg.naturalHeight || bgImg.height || ph;
+      var coverScale = Math.max(pw / bw, ph / bh);
+      var dw = bw * coverScale;
+      var dh = bh * coverScale;
+      ctx.drawImage(bgImg, (pw - dw) / 2, (ph - dh) / 2, dw, dh);
+    } else if (opts.bgMode && PRESET_BACKGROUNDS[opts.bgMode] && PRESET_BACKGROUNDS[opts.bgMode].color) {
+      ctx.fillStyle = PRESET_BACKGROUNDS[opts.bgMode].color;
+      ctx.fillRect(0, 0, pw, ph);
+    } else {
+      drawCheckerboard(ctx, pw, ph, 16);
+    }
+
+    if (!assetCanvas) {
+      return { dx: 0, dy: 0, drawW: 0, drawH: 0 };
+    }
+
+    var scalePct = opts.eyedropperMode ? 100 : Math.max(25, Math.min(150, Number(opts.scalePercent) || 100));
+    var fitPad = 16;
+    var maxW = pw - fitPad * 2;
+    var maxH = ph - fitPad * 2;
+    var baseScale = Math.min(maxW / assetCanvas.width, maxH / assetCanvas.height);
+    var drawW = Math.max(1, Math.round(assetCanvas.width * baseScale * (scalePct / 100)));
+    var drawH = Math.max(1, Math.round(assetCanvas.height * baseScale * (scalePct / 100)));
+    var dx = Math.round((pw - drawW) / 2);
+    var dy = Math.round((ph - drawH) / 2);
+
+    ctx.imageSmoothingEnabled = !opts.pixelated && !opts.eyedropperMode;
+    ctx.drawImage(assetCanvas, dx, dy, drawW, drawH);
+
+    // Subtle safe-guide frame on transparent/checkerboard for TRELLIS.2 preset
+    if (!opts.eyedropperMode && opts.showBounds) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(43, 122, 107, 0.35)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeRect(dx + 0.5, dy + 0.5, Math.max(0, drawW - 1), Math.max(0, drawH - 1));
+      ctx.restore();
+    }
+
+    return { dx: dx, dy: dy, drawW: drawW, drawH: drawH };
+  }
+
+  function canvasToPngBlob(canvas) {
+    return new Promise(function (resolve, reject) {
+      if (typeof canvas.toBlob === "function") {
+        canvas.toBlob(function (blob) {
+          if (blob) {
+            resolve(blob);
+          } else {
+            reject(new Error("PNG 데이터를 만들 수 없어요."));
+          }
+        }, "image/png");
+        return;
+      }
+      try {
+        var dataUrl = canvas.toDataURL("image/png");
+        var bin = atob(dataUrl.split(",")[1]);
+        var arr = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        resolve(new Blob([arr], { type: "image/png" }));
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  return {
+    PRESET_BACKGROUNDS: PRESET_BACKGROUNDS,
+    sampleCornerBackgroundColor: sampleCornerBackgroundColor,
+    floodFillRemoveBackground: floodFillRemoveBackground,
+    computeAlphaBoundingBox: computeAlphaBoundingBox,
+    computePlacementRect: computePlacementRect,
+    buildOutputFilename: buildOutputFilename,
+    buildPixelatedCanvas: buildPixelatedCanvas,
+    buildProcessedAssetCanvas: buildProcessedAssetCanvas,
+    renderPreviewStage: renderPreviewStage,
+    canvasToPngBlob: canvasToPngBlob
+  };
+});

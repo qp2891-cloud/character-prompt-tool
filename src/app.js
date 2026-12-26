@@ -61,6 +61,7 @@
     stepInd2: document.getElementById("step-ind-2"),
     stepInd3: document.getElementById("step-ind-3"),
     actApprove: document.getElementById("act-approve"),
+    sendToProcBtn: document.getElementById("send-to-processor-btn"),
     actAuto: document.getElementById("act-auto"),
     actIdle: document.getElementById("act-idle"),
     actWalk: document.getElementById("act-walk"),
@@ -438,6 +439,12 @@
     el.actApprove.textContent = snapshot.approvedAssetId && snapshot.candidateAssetIds.length === 0 && !snapshot.defectTargetAssetId
       ? "기준 확정됨"
       : "기준으로 확정";
+    if (el.sendToProcBtn) {
+      el.sendToProcBtn.hidden = !hasImages;
+    }
+    if (CPT.processor && typeof CPT.processor.syncPullPromptButton === "function") {
+      CPT.processor.syncPullPromptButton();
+    }
 
     var activeMode = snapshot.activeMode || "auto";
     if (el.actAuto) {
@@ -749,7 +756,11 @@
 
       if (imageFiles.length > 0) {
         ev.preventDefault();
-        handleFiles(imageFiles);
+        if (CPT.processor && typeof CPT.processor.isActiveTab === "function" && CPT.processor.isActiveTab()) {
+          CPT.processor.loadFile(imageFiles[0]);
+        } else {
+          handleFiles(imageFiles);
+        }
       }
       // If no image item is present, let default text paste proceed untouched.
     });

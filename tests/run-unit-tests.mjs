@@ -10,6 +10,7 @@ const parser = require("../src/parser.js");
 const rules = require("../src/rules.js");
 const assembler = require("../src/assembler.js");
 const storageMod = require("../src/storage.js");
+const assetProcessor = require("../src/asset-processor.js");
 
 function makeMemoryStorage(throwOnLarge = false, maxBytes = 0) {
   const data = new Map();
@@ -510,4 +511,131 @@ test("v0.2 storage: OFF by default, ON saves/restores, QuotaExceeded falls back 
   assert.equal(storageMod.isEnabled(mem), true);
   storageMod.disableAndClear(mem);
   assert.equal(mem.length, 0);
+});
+
+// --- v0.3 Asset Processor Pure Logic Tests ---
+
+test("v0.3 flood-fill removes outer background ONLY and preserves identical interior ivory/skin pixels", () => {
+  const w = 20;
+  const h = 20;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  const ivory = [245, 245, 240, 255];
+  const outline = [25, 25, 30, 255];
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      const isBoxBorder =
+        (x >= 5 && x <= 14 && (y === 5 || y === 14)) ||
+        (y >= 5 && y <= 14 && (x === 5 || x === 14));
+      const c = isBoxBorder ? outline : ivory;
+      rgba[idx] = c[0];
+      rgba[idx + 1] = c[1];
+      rgba[idx + 2] = c[2];
+      rgba[idx + 3] = c[3];
+    }
+  }
+
+  const sampled = assetProcessor.sampleCornerBackgroundColor(rgba, w, h);
+  assert.deepEqual(sampled, { r: 245, g: 245, b: 240, allTransparent: false });
+
+  const res = assetProcessor.floodFillRemoveBackground(rgba, w, h, {
+    enabled: true,
+    targetColor: sampled,
+    tolerance: 24,
+    cleanEdge: true
+  });
+
+  // Outer corner is transparent
+  assert.equal(res.data[3], 0);
+  // All pixels strictly inside the dark outline box (6..13, 6..13) MUST stay opaque (alpha === 255)!
+  for (let y = 6; y <= 13; y++) {
+    for (let x = 6; x <= 13; x++) {
+      const idx = (y * w + x) * 4;
+      assert.equal(res.data[idx + 3], 255, `Interior ivory pixel at (${x},${y}) must be preserved`);
+    }
+  }
+  // Dark outline pixels stay opaque
+  assert.equal(res.data[(5 * w + 5) * 4 + 3], 255);
+  assert.ok(res.removedCount > 0);
+});
+
+test("v0.3 edge halo cleanup clears semi-transparent background fringe touching removed background", () => {
+  const w = 6;
+  const h = 6;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = (y * w + x) * 4;
+      // White background
+      rgba[idx] = 255;
+      rgba[idx + 1] = 255;
+      rgba[idx + 2] = 255;
+      rgba[idx + 3] = 255;
+    }
+  }
+  // Dark solid pixel at (3,3)
+  const darkIdx = (3 * w + 3) * 4;
+  rgba[darkIdx] = 20; rgba[darkIdx + 1] = 20; rgba[darkIdx + 2] = 25; rgba[darkIdx + 3] = 255;
+  // Semi-transparent pale fringe at (2,3)
+  const fringeIdx = (3 * w + 2) * 4;
+  rgba[fringeIdx] = 240; rgba[fringeIdx + 1] = 240; rgba[fringeIdx + 2] = 240; rgba[fringeIdx + 3] = 180;
+
+  const res = assetProcessor.floodFillRemoveBackground(rgba, w, h, {
+    enabled: true,
+    targetColor: { r: 255, g: 255, b: 255 },
+    tolerance: 5,
+    cleanEdge: true
+  });
+  assert.equal(res.data[fringeIdx + 3], 0);
+  assert.equal(res.data[darkIdx + 3], 255);
+});
+
+test("v0.3 trim bounding box and placement coordinates (TRELLIS 1024 center & 2D sprite bottom-center)", () => {
+  const w = 20;
+  const h = 20;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  // Put opaque pixels strictly in x:[4..11], y:[3..14] -> 8x12 box
+  for (let y = 3; y <= 14; y++) {
+    for (let x = 4; x <= 11; x++) {
+      const idx = (y * w + x) * 4;
+      rgba[idx] = 40; rgba[idx + 1] = 90; rgba[idx + 2] = 120; rgba[idx + 3] = 255;
+    }
+  }
+  const box = assetProcessor.computeAlphaBoundingBox(rgba, w, h, 8);
+  assert.deepEqual(box, { minX: 4, minY: 3, maxX: 11, maxY: 14, width: 8, height: 12, empty: false });
+
+  // TRELLIS.2 1024x1024: ~8% safe margin (>= 80px), centered
+  const trellis = assetProcessor.computePlacementRect(box.width, box.height, "trellis_1024");
+  assert.equal(trellis.canvasW, 1024);
+  assert.equal(trellis.canvasH, 1024);
+  assert.ok(trellis.dx >= 80 && trellis.dy >= 80);
+  assert.ok(Math.abs((trellis.dx + trellis.drawW / 2) - 512) <= 1);
+  assert.ok(Math.abs((trellis.dy + trellis.drawH / 2) - 512) <= 1);
+
+  // 2D sprite 128x128 bottom-center: flush at bottom y=128, centered horizontally
+  const spriteBottom = assetProcessor.computePlacementRect(box.width, box.height, "sprite_2d", {
+    spriteSize: 128,
+    align: "bottom-center"
+  });
+  assert.equal(spriteBottom.canvasW, 128);
+  assert.equal(spriteBottom.canvasH, 128);
+  assert.equal(spriteBottom.dy + spriteBottom.drawH, 128);
+  assert.ok(Math.abs((spriteBottom.dx + spriteBottom.drawW / 2) - 64) <= 1);
+
+  // 2D sprite 128x128 center
+  const spriteCenter = assetProcessor.computePlacementRect(box.width, box.height, "sprite_2d", {
+    spriteSize: 128,
+    align: "center"
+  });
+  assert.ok(Math.abs((spriteCenter.dy + spriteCenter.drawH / 2) - 64) <= 1);
+
+  // Output filenames
+  assert.equal(assetProcessor.buildOutputFilename({ preset: "trellis_1024" }), "asset_trellis_1024.png");
+  assert.equal(assetProcessor.buildOutputFilename({ preset: "sprite_2d", spriteSize: 128 }), "asset_sprite_128.png");
+  assert.equal(
+    assetProcessor.buildOutputFilename({ preset: "sprite_2d", spriteSize: 64, pixelateEnabled: true, savePixelated: true, pixelHeight: 64 }),
+    "asset_sprite_64_pixel_64.png"
+  );
+  assert.equal(assetProcessor.buildOutputFilename({ preset: "original", trimEnabled: true }), "asset_trimmed.png");
 });

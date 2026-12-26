@@ -116,6 +116,32 @@ def main():
         corrupt_png = tmp / "corrupt.png"
         corrupt_png.write_bytes(b"NOT_A_REAL_PNG_FILE_CONTENT_12345")
 
+        # Opaque ivory background PNG with dark outline and identical ivory interior armor for v0.3 Flood-Fill test
+        ivory_char_png = tmp / "ivory_char.png"
+        ivory_char_png.write_bytes(
+            make_png_bytes(
+                80,
+                100,
+                lambda x, y: (
+                    (25, 28, 35, 255)
+                    if (
+                        (20 <= x <= 59 and y in (15, 84))
+                        or (15 <= y <= 84 and x in (20, 59))
+                    )
+                    else (246, 245, 238, 255)
+                ),
+            )
+        )
+        # Custom dark game background screenshot fixture
+        game_bg_png = tmp / "game_bg.png"
+        game_bg_png.write_bytes(
+            make_png_bytes(
+                160,
+                120,
+                lambda x, y: (20 + (y // 4), 28, 42, 255),
+            )
+        )
+
         # Extract ZIP to a folder with Korean characters and spaces (build temp ZIP if missing)
         effective_zip = ZIP_PATH
         if not effective_zip.exists():
@@ -555,7 +581,131 @@ def main():
                 f"localStorage_len={ls_after_off}",
             )
 
-            # --- 10e. Extracted ZIP smoke test in Korean + space path ---
+            # --- 10e. v0.3 Asset Processor Tab E2E Tests ---
+            page.click("#tab-processor")
+            page.wait_for_timeout(180)
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v03_proc_empty_desktop_1280.png"), full_page=True)
+            proc_empty_vis = page.is_visible("#panel-processor") and page.is_visible("#proc-empty-stage")
+            record("E2E-27b v0.3 Tab switches cleanly to empty asset processor", proc_empty_vis)
+
+            # Switch back to prompt tab, upload ivory_char.png, click '에셋 가공으로 보내기'
+            page.click("#tab-prompt")
+            page.set_input_files("#file-input", str(ivory_char_png))
+            page.wait_for_selector("#send-to-processor-btn:not([hidden])")
+            page.click("#send-to-processor-btn")
+            page.wait_for_selector("#proc-preview-canvas:not([hidden])")
+            page.wait_for_timeout(120)
+
+            # Verify exported PNG Blob for TRELLIS.2 1024x1024 preset:
+            # valid PNG header, 1024x1024 IHDR, transparent corner (alpha=0), opaque interior ivory preserved (alpha=255)
+            trellis_check = page.evaluate(
+                """async () => {
+                    const blob = await window.CPT.processor.exportPngBlob();
+                    const buf = new Uint8Array(await blob.arrayBuffer());
+                    const isPng = buf[0]===137 && buf[1]===80 && buf[2]===78 && buf[3]===71;
+                    const view = new DataView(buf.buffer);
+                    const ihdrW = view.getUint32(16, false);
+                    const ihdrH = view.getUint32(20, false);
+                    // Decode onto canvas to inspect corner & center alpha
+                    const url = URL.createObjectURL(blob);
+                    const img = await new Promise((res, rej) => {
+                        const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url;
+                    });
+                    const c = document.createElement('canvas'); c.width = ihdrW; c.height = ihdrH;
+                    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+                    URL.revokeObjectURL(url);
+                    const cornerAlpha = ctx.getImageData(0, 0, 1, 1).data[3];
+                    const centerAlpha = ctx.getImageData(512, 512, 1, 1).data[3];
+                    return { isPng, ihdrW, ihdrH, cornerAlpha, centerAlpha, filename: window.CPT.processor.getState().filename };
+                }"""
+            )
+            record(
+                "E2E-27c v0.3 Flood-Fill + TRELLIS 1024x1024 exports valid transparent PNG preserving ivory interior",
+                trellis_check["isPng"]
+                and trellis_check["ihdrW"] == 1024
+                and trellis_check["ihdrH"] == 1024
+                and trellis_check["cornerAlpha"] == 0
+                and trellis_check["centerAlpha"] == 255
+                and trellis_check["filename"] == "asset_trellis_1024.png",
+                str(trellis_check),
+            )
+
+            # Switch to dark test background + custom background + scale 85% -> exported PNG STILL stays transparent!
+            page.click("#proc-bg-dark")
+            page.set_input_files("#proc-custom-bg-input", str(game_bg_png))
+            page.wait_for_function("() => window.CPT.processor.getState().hasCustomBg === true")
+            page.evaluate(
+                """() => {
+                    const s = document.getElementById('proc-preview-scale');
+                    s.value = '85';
+                    s.dispatchEvent(new Event('input', { bubbles: true }));
+                }"""
+            )
+            # Switch to 2D sprite 128x128 bottom-center
+            page.click("#proc-preset-sprite")
+            page.click("#proc-size-128")
+            page.click("#proc-align-bottom")
+            sprite_check = page.evaluate(
+                """async () => {
+                    const blob = await window.CPT.processor.exportPngBlob();
+                    const buf = new Uint8Array(await blob.arrayBuffer());
+                    const view = new DataView(buf.buffer);
+                    const ihdrW = view.getUint32(16, false);
+                    const ihdrH = view.getUint32(20, false);
+                    const url = URL.createObjectURL(blob);
+                    const img = await new Promise((res, rej) => {
+                        const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url;
+                    });
+                    const c = document.createElement('canvas'); c.width = ihdrW; c.height = ihdrH;
+                    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+                    URL.revokeObjectURL(url);
+                    const cornerAlpha = ctx.getImageData(0, 0, 1, 1).data[3];
+                    return { ihdrW, ihdrH, cornerAlpha, filename: window.CPT.processor.getState().filename };
+                }"""
+            )
+            record(
+                "E2E-27d v0.3 2D Sprite 128x128 exports transparent PNG excluding custom test background",
+                sprite_check["ihdrW"] == 128
+                and sprite_check["ihdrH"] == 128
+                and sprite_check["cornerAlpha"] == 0
+                and sprite_check["filename"] == "asset_sprite_128.png",
+                str(sprite_check),
+            )
+
+            # Toggle pixelation preview ON (64px) + save pixelated
+            page.check("#proc-pixelate", force=True)
+            page.click("#proc-px-64")
+            page.check("#proc-save-pixelated", force=True)
+            px_state = page.evaluate("() => window.CPT.processor.getState()")
+            record(
+                "E2E-27e v0.3 Pixelation preview and save toggle updates export filename",
+                px_state["pixelateEnabled"] and px_state["savePixelated"] and px_state["filename"] == "asset_sprite_128_pixel_64.png",
+                str(px_state["filename"]),
+            )
+
+            # Capture active desktop & mobile screenshots of Asset Processor tab
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.wait_for_timeout(120)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v03_proc_active_desktop_1280.png"), full_page=True)
+                page.set_viewport_size({"width": 375, "height": 812})
+                page.wait_for_timeout(120)
+                proc_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                page.screenshot(path=str(SCREENSHOT_DIR / "v03_proc_active_mobile_375.png"), full_page=True)
+                record(
+                    "E2E-27f v0.3 Asset Processor mobile viewport (375px) has zero horizontal overflow",
+                    proc_overflow <= 1,
+                    f"overflow={proc_overflow}px",
+                )
+                page.set_viewport_size({"width": 1280, "height": 900})
+
+            # Reset prompt tab storage clean before ZIP smoke test
+            page.click("#tab-prompt")
+
+            # --- 10f. Extracted ZIP smoke test in Korean + space path ---
             page_zip = context.new_page()
             page_zip.on("request", on_request)
             page_zip.on("pageerror", lambda err: page_errors.append(str(err)))
