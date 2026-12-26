@@ -28,6 +28,9 @@
     cleanEdge: document.getElementById("proc-clean-edge"),
 
     trim: document.getElementById("proc-trim"),
+    procSheetGuard: document.getElementById("proc-sheet-guard"),
+    procSheetGuardText: document.getElementById("proc-sheet-guard-text"),
+    procSheetPreserveBtn: document.getElementById("proc-sheet-preserve-btn"),
     presetSquare: document.getElementById("proc-preset-square"),
     presetSprite: document.getElementById("proc-preset-sprite"),
     presetOriginal: document.getElementById("proc-preset-original"),
@@ -163,6 +166,7 @@
     customBgAvgRgb: null,
     scalePercent: 100,
     eyedropperMode: false,
+    detectedSheet: null,
     lastResult: null,
     lastPreviewRect: { dx: 0, dy: 0, drawW: 0, drawH: 0 },
     handoff: AH ? AH.getDefaultHandoffOptions() : null,
@@ -487,6 +491,21 @@
     });
     if (el.spriteOpts) el.spriteOpts.hidden = state.preset !== "sprite_2d";
 
+    if (el.procSheetGuard) {
+      var ds = state.detectedSheet;
+      var showSheetGuard = Boolean(
+        state.sourceCanvas &&
+        ds &&
+        ds.likelySheet &&
+        (state.preset !== "original" || state.trimEnabled)
+      );
+      el.procSheetGuard.hidden = !showSheetGuard;
+      if (showSheetGuard && el.procSheetGuardText) {
+        el.procSheetGuardText.textContent =
+          "스프라이트 시트(" + ds.cols + "열 × " + ds.rows + "행)로 감지했어요. 정사각형 리사이즈나 자동 여백 자르기를 켜면 격자 간격이 어긋나요.";
+      }
+    }
+
     [
       [el.size64, 64],
       [el.size128, 128],
@@ -644,6 +663,15 @@
     state.sourceHeight = h;
     state.customTargetColor = null;
     state.eyedropperMode = false;
+    state.detectedSheet = null;
+    if (CPT.assetQuality && typeof CPT.assetQuality.detectSpriteSheetGrid === "function") {
+      try {
+        var sd = ctx.getImageData(0, 0, w, h).data;
+        state.detectedSheet = CPT.assetQuality.detectSpriteSheetGrid(sd, w, h);
+      } catch (_err) {
+        state.detectedSheet = null;
+      }
+    }
     setDownloadFeedback("", "");
     setStatus("원본 " + w + "×" + h + "px 그림을 불러왔어요. 원본 파일은 바꾸지 않아요.", "ok");
     renderAll();
@@ -801,6 +829,19 @@
         loadFromDataUrl(active.previewUrl, active.displayName).then(function () {
           switchTab("processor");
         });
+      });
+    }
+
+    if (el.procSheetPreserveBtn) {
+      el.procSheetPreserveBtn.addEventListener("click", function () {
+        state.preset = "original";
+        state.trimEnabled = false;
+        state.bgRemoveEnabled = true;
+        if (el.trim) el.trim.checked = false;
+        if (el.bgRemove) el.bgRemove.checked = true;
+        setDownloadFeedback("", "");
+        setStatus("원본 격자와 크기를 유지한 채 배경만 투명하게 지워요.", "ok");
+        renderAll();
       });
     }
 

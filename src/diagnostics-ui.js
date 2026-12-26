@@ -83,11 +83,15 @@
     cols4: document.getElementById("qa-cols-4"),
     cols6: document.getElementById("qa-cols-6"),
     cols8: document.getElementById("qa-cols-8"),
+    colsInput: document.getElementById("qa-cols-input"),
     colsAuto: document.getElementById("qa-cols-auto"),
     rows1: document.getElementById("qa-rows-1"),
     rows2: document.getElementById("qa-rows-2"),
     rows3: document.getElementById("qa-rows-3"),
     rows4: document.getElementById("qa-rows-4"),
+    rows5: document.getElementById("qa-rows-5"),
+    rows6: document.getElementById("qa-rows-6"),
+    rowsInput: document.getElementById("qa-rows-input"),
     rowSelectWrap: document.getElementById("qa-row-select-wrap"),
     rowSelect: document.getElementById("qa-row-select"),
     fps6: document.getElementById("qa-fps-6"),
@@ -101,6 +105,8 @@
     animNext: document.getElementById("qa-anim-next"),
     animGuides: document.getElementById("qa-anim-guides"),
     animOnion: document.getElementById("qa-anim-onion"),
+    animStripBgWrap: document.getElementById("qa-anim-strip-bg-wrap"),
+    animStripBg: document.getElementById("qa-anim-strip-bg"),
     sheetMetrics: document.getElementById("qa-sheet-metrics")
   };
 
@@ -145,6 +151,10 @@
     sheetFrameIndex: 0,
     sheetShowGuides: true,
     sheetOnionSkin: false,
+    sheetIsOpaqueSolidBg: false,
+    sheetStripBgPreview: true,
+    sheetPreviewCleanCanvas: null,
+    sheetDetectedGrid: null,
     sheetReport: null
   };
 
@@ -310,6 +320,106 @@
     }
   }
 
+  function getSheetDisplayCanvas() {
+    if (state.sheetIsOpaqueSolidBg && state.sheetStripBgPreview && state.sheetPreviewCleanCanvas) {
+      return state.sheetPreviewCleanCanvas;
+    }
+    return state.sheetSourceCanvas || state.imageCanvas;
+  }
+
+  function render2dPreviewOnly() {
+    if (state.assetKind !== "image2d" || !el.canvas2d) return;
+    if (state.subtab === "sheet") {
+      var sheetCanvas = getSheetDisplayCanvas();
+      if (!sheetCanvas) return;
+      AP.renderPreviewStage(el.canvas2d, sheetCanvas, {
+        bgMode: state.bgMode,
+        customBgImage: state.customBgImage,
+        scalePercent: 100,
+        showBounds: false,
+        sheetGridOverlay: {
+          cols: state.sheetCols,
+          rows: state.sheetRows,
+          rowIndex: state.sheetRowIndex,
+          frameIndex: state.sheetFrameIndex
+        }
+      });
+      return;
+    }
+    if (!state.imageCanvas) return;
+    var parsed2d = state.aiParsed;
+    var qRep = state.qualityReport;
+    var showOv = state.overlayEnabled && qRep && ((parsed2d && parsed2d.ok) || state.subtab === "compare");
+    var overlayData = showOv
+      ? {
+          showMeasured: true,
+          measuredBbox: qRep.measured.bbox,
+          measuredFootY: qRep.measured.footY,
+          measuredCenterX: qRep.measured.centerX,
+          aiMetrics: parsed2d && parsed2d.ok ? parsed2d.metrics : null,
+          assetW: state.imageCanvas.width,
+          assetH: state.imageCanvas.height
+        }
+      : null;
+    AP.renderPreviewStage(el.canvas2d, state.imageCanvas, {
+      bgMode: state.bgMode,
+      customBgImage: state.customBgImage,
+      scalePercent: 100,
+      showBounds: state.bgMode === "checker" && !state.customBgImage && !overlayData,
+      overlayData: overlayData
+    });
+  }
+
+  function prepareSheetMetadata(autoSwitchSubtab) {
+    var sheetSrc = state.sheetSourceCanvas || state.imageCanvas;
+    if (!sheetSrc || typeof AQ.detectSpriteSheetGrid !== "function") {
+      state.sheetDetectedGrid = null;
+      state.sheetIsOpaqueSolidBg = false;
+      state.sheetPreviewCleanCanvas = null;
+      return;
+    }
+    var w = sheetSrc.width;
+    var h = sheetSrc.height;
+    var sctx = sheetSrc.getContext("2d", { willReadFrequently: true });
+    var sData = sctx.getImageData(0, 0, w, h).data;
+    var est = AQ.detectSpriteSheetGrid(sData, w, h);
+    state.sheetDetectedGrid = est;
+    state.sheetIsOpaqueSolidBg = Boolean(est.isOpaqueSolidBg);
+
+    if (est.isOpaqueSolidBg) {
+      try {
+        var ff = AP.floodFillRemoveBackground(sData, w, h, {
+          enabled: true,
+          targetColor: est.bgColor || undefined,
+          tolerance: 28,
+          cleanEdge: true
+        });
+        var clean = document.createElement("canvas");
+        clean.width = w;
+        clean.height = h;
+        var cctx = clean.getContext("2d");
+        var outImg = cctx.createImageData(w, h);
+        outImg.data.set(ff.data);
+        cctx.putImageData(outImg, 0, 0);
+        state.sheetPreviewCleanCanvas = clean;
+      } catch (_err) {
+        state.sheetPreviewCleanCanvas = null;
+      }
+    } else {
+      state.sheetPreviewCleanCanvas = null;
+    }
+
+    if (est.likelySheet) {
+      state.sheetCols = est.cols;
+      state.sheetRows = est.rows;
+      state.sheetRowIndex = 0;
+      state.sheetFrameIndex = 0;
+      if (autoSwitchSubtab) {
+        state.subtab = "sheet";
+      }
+    }
+  }
+
   function drawSheetAnimFrame() {
     var canvas = el.animCanvas;
     if (!canvas) return;
@@ -328,7 +438,7 @@
       }
     }
 
-    var sheetSrc = state.sheetSourceCanvas || state.imageCanvas;
+    var sheetSrc = getSheetDisplayCanvas();
     var report = state.sheetReport;
     if (state.assetKind !== "image2d" || !sheetSrc || !report || report.cellW <= 0 || report.cellH <= 0) {
       if (el.animFrameLabel) el.animFrameLabel.textContent = "0 / 0";
@@ -382,6 +492,9 @@
       ctx.restore();
     }
     if (el.animFrameLabel) el.animFrameLabel.textContent = (idx + 1) + " / " + cols;
+    if (state.subtab === "sheet") {
+      render2dPreviewOnly();
+    }
   }
 
   function startAnimLoopIfNeeded() {
@@ -453,9 +566,21 @@
     [
       [el.cols2, 2], [el.cols4, 4], [el.cols6, 6], [el.cols8, 8]
     ].forEach(function (p) { setToggleBtn(p[0], state.sheetCols === p[1]); });
+    if (el.colsInput && document.activeElement !== el.colsInput) {
+      el.colsInput.value = String(state.sheetCols);
+    }
     [
-      [el.rows1, 1], [el.rows2, 2], [el.rows3, 3], [el.rows4, 4]
+      [el.rows1, 1], [el.rows2, 2], [el.rows3, 3], [el.rows4, 4], [el.rows5, 5], [el.rows6, 6]
     ].forEach(function (p) { setToggleBtn(p[0], state.sheetRows === p[1]); });
+    if (el.rowsInput && document.activeElement !== el.rowsInput) {
+      el.rowsInput.value = String(state.sheetRows);
+    }
+    if (el.animStripBgWrap) {
+      el.animStripBgWrap.hidden = !state.sheetIsOpaqueSolidBg;
+    }
+    if (el.animStripBg) {
+      el.animStripBg.checked = Boolean(state.sheetStripBgPreview);
+    }
     [
       [el.fps6, 6], [el.fps8, 8], [el.fps10, 10], [el.fps12, 12]
     ].forEach(function (p) { setToggleBtn(p[0], state.sheetFps === p[1]); });
@@ -632,10 +757,15 @@
       }
       if (el.checkList) { el.checkList.hidden = false; renderCheckList(el.checkList, qRep.checks); }
 
-      // Sheet check on bg-removed source
+      // Sheet check on uncropped bg-removed source (or raw solid-bg sheet via color mask)
       var sheetSrc = state.sheetSourceCanvas || state.imageCanvas;
-      var hint = AQ.suggestSheetGrid(sheetSrc.width, sheetSrc.height);
-      if (el.sheetBadge) el.sheetBadge.hidden = !hint.likelySheet;
+      var hint = state.sheetDetectedGrid || AQ.suggestSheetGrid(sheetSrc.width, sheetSrc.height);
+      if (el.sheetBadge) {
+        el.sheetBadge.hidden = !hint.likelySheet;
+        if (hint.likelySheet) {
+          el.sheetBadge.textContent = "시트 " + (hint.cols || state.sheetCols) + "×" + (hint.rows || state.sheetRows);
+        }
+      }
       var sctx = sheetSrc.getContext("2d", { willReadFrequently: true });
       var sData = sctx.getImageData(0, 0, sheetSrc.width, sheetSrc.height).data;
       state.sheetReport = AQ.analyzeSpriteSheet(sData, sheetSrc.width, sheetSrc.height, {
@@ -657,26 +787,7 @@
         return AQ.buildDiscrepancyFixPrompt(c, state.humanVerdict, state.humanNote, state.filename || "sprite.png");
       });
 
-      var showOv = state.overlayEnabled && ((parsed2d.ok) || state.subtab === "compare");
-      var overlayData = showOv
-        ? {
-            showMeasured: true,
-            measuredBbox: qRep.measured.bbox,
-            measuredFootY: qRep.measured.footY,
-            measuredCenterX: qRep.measured.centerX,
-            aiMetrics: parsed2d.ok ? parsed2d.metrics : null,
-            assetW: state.imageCanvas.width,
-            assetH: state.imageCanvas.height
-          }
-        : null;
-      AP.renderPreviewStage(el.canvas2d, state.imageCanvas, {
-        bgMode: state.bgMode,
-        customBgImage: state.customBgImage,
-        scalePercent: 100,
-        showBounds: state.bgMode === "checker" && !state.customBgImage && !overlayData,
-        overlayData: overlayData
-      });
-
+      render2dPreviewOnly();
       drawSheetAnimFrame();
       startAnimLoopIfNeeded();
       return;
@@ -756,6 +867,7 @@
     state.customBgAvgRgb = payload.customBgAvgRgb || null;
     state.sheetFrameIndex = 0;
     state.humanVerdict = null;
+    prepareSheetMetadata(false);
     setStatus("에셋 가공 결과(" + state.filename + ", " + state.imageCanvas.width + "×" + state.imageCanvas.height + "px)를 진단으로 불러왔어요.", "ok");
     renderAll();
     return true;
@@ -784,7 +896,11 @@
           state.trimEnabled = false;
           state.sheetFrameIndex = 0;
           state.humanVerdict = null;
-          setStatus("2D 에셋(" + state.filename + ", " + w + "×" + h + "px)을 불러왔어요.", "ok");
+          prepareSheetMetadata(true);
+          var detMsg = state.sheetDetectedGrid && state.sheetDetectedGrid.likelySheet
+            ? " (" + state.sheetDetectedGrid.cols + "열×" + state.sheetDetectedGrid.rows + "행 시트 자동 감지)"
+            : "";
+          setStatus("2D 에셋(" + state.filename + ", " + w + "×" + h + "px)을 불러왔어요." + detMsg, "ok");
           renderAll();
         };
         img.onerror = function () {
@@ -1094,7 +1210,10 @@
       el.colsAuto.addEventListener("click", function () {
         var sheetSrc = state.sheetSourceCanvas || state.imageCanvas;
         if (!sheetSrc) return;
-        var est = AQ.suggestSheetGrid(sheetSrc.width, sheetSrc.height);
+        var sctx = sheetSrc.getContext("2d", { willReadFrequently: true });
+        var sData = sctx.getImageData(0, 0, sheetSrc.width, sheetSrc.height).data;
+        var est = AQ.detectSpriteSheetGrid(sData, sheetSrc.width, sheetSrc.height);
+        state.sheetDetectedGrid = est;
         state.sheetCols = est.cols;
         state.sheetRows = est.rows;
         state.sheetRowIndex = 0;
@@ -1102,12 +1221,40 @@
         renderAll();
       });
     }
+    if (el.colsInput) {
+      el.colsInput.addEventListener("input", function () {
+        var v = parseInt(el.colsInput.value, 10);
+        if (Number.isFinite(v) && v >= 2 && v <= 16) {
+          state.sheetCols = v;
+          state.sheetFrameIndex = 0;
+          renderAll();
+        }
+      });
+    }
     [
-      [el.rows1, 1], [el.rows2, 2], [el.rows3, 3], [el.rows4, 4]
+      [el.rows1, 1], [el.rows2, 2], [el.rows3, 3], [el.rows4, 4], [el.rows5, 5], [el.rows6, 6]
     ].forEach(function (pair) {
       if (!pair[0]) return;
-      pair[0].addEventListener("click", function () { state.sheetRows = pair[1]; state.sheetRowIndex = 0; renderAll(); });
+      pair[0].addEventListener("click", function () { state.sheetRows = pair[1]; state.sheetRowIndex = 0; state.sheetFrameIndex = 0; renderAll(); });
     });
+    if (el.rowsInput) {
+      el.rowsInput.addEventListener("input", function () {
+        var v = parseInt(el.rowsInput.value, 10);
+        if (Number.isFinite(v) && v >= 1 && v <= 12) {
+          state.sheetRows = v;
+          state.sheetRowIndex = 0;
+          state.sheetFrameIndex = 0;
+          renderAll();
+        }
+      });
+    }
+    if (el.animStripBg) {
+      el.animStripBg.addEventListener("change", function () {
+        state.sheetStripBgPreview = Boolean(el.animStripBg.checked);
+        drawSheetAnimFrame();
+        render2dPreviewOnly();
+      });
+    }
     if (el.rowSelect) el.rowSelect.addEventListener("change", function () { state.sheetRowIndex = Number(el.rowSelect.value) || 0; state.sheetFrameIndex = 0; renderAll(); });
     [
       [el.fps6, 6], [el.fps8, 8], [el.fps10, 10], [el.fps12, 12]

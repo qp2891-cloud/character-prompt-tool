@@ -1221,14 +1221,187 @@
     return { cols: 6, rows: 1, likelySheet: false };
   }
 
+  function detectOpaqueSolidBackground(rgba, width, height) {
+    if (!rgba || width < 2 || height < 2) {
+      return { isOpaqueSolidBg: false, bgColor: null };
+    }
+    var borderTotal = 0;
+    var borderTrans = 0;
+    var stepX = Math.max(1, Math.floor(width / 80));
+    var stepY = Math.max(1, Math.floor(height / 80));
+    for (var x = 0; x < width; x += stepX) {
+      borderTotal += 2;
+      if (rgba[x * 4 + 3] < 16) borderTrans += 1;
+      if (rgba[((height - 1) * width + x) * 4 + 3] < 16) borderTrans += 1;
+    }
+    for (var y = 0; y < height; y += stepY) {
+      borderTotal += 2;
+      if (rgba[(y * width) * 4 + 3] < 16) borderTrans += 1;
+      if (rgba[(y * width + (width - 1)) * 4 + 3] < 16) borderTrans += 1;
+    }
+    var transRatio = borderTotal > 0 ? borderTrans / borderTotal : 0;
+    if (transRatio >= 0.5) {
+      return { isOpaqueSolidBg: false, bgColor: null };
+    }
+
+    var coords = [
+      [0, 0],
+      [width - 1, 0],
+      [0, height - 1],
+      [width - 1, height - 1]
+    ];
+    var sumR = 0;
+    var sumG = 0;
+    var sumB = 0;
+    var minR = 255; var maxR = 0;
+    var minG = 255; var maxG = 0;
+    var minB = 255; var maxB = 0;
+    for (var i = 0; i < coords.length; i++) {
+      var o = (coords[i][1] * width + coords[i][0]) * 4;
+      if (rgba[o + 3] < 240) {
+        return { isOpaqueSolidBg: false, bgColor: null };
+      }
+      var r = rgba[o];
+      var g = rgba[o + 1];
+      var b = rgba[o + 2];
+      sumR += r; sumG += g; sumB += b;
+      if (r < minR) minR = r; if (r > maxR) maxR = r;
+      if (g < minG) minG = g; if (g > maxG) maxG = g;
+      if (b < minB) minB = b; if (b > maxB) maxB = b;
+    }
+    var spread = Math.max(maxR - minR, maxG - minG, maxB - minB);
+    if (spread > 32) {
+      return { isOpaqueSolidBg: false, bgColor: null };
+    }
+    return {
+      isOpaqueSolidBg: true,
+      bgColor: {
+        r: Math.round(sumR / 4),
+        g: Math.round(sumG / 4),
+        b: Math.round(sumB / 4)
+      }
+    };
+  }
+
+  function extractOccupiedRuns(hist, crossLen) {
+    var occThresh = Math.max(2, Math.floor(crossLen * 0.008));
+    var occ = new Array(hist.length);
+    for (var i = 0; i < hist.length; i++) {
+      occ[i] = hist[i] >= occThresh;
+    }
+    // Bridge 1-bin gaps inside a character silhouette
+    for (var g = 1; g < occ.length - 1; g++) {
+      if (!occ[g] && occ[g - 1] && occ[g + 1]) occ[g] = true;
+    }
+    var runs = [];
+    var start = -1;
+    for (var k = 0; k < occ.length; k++) {
+      if (occ[k] && start === -1) {
+        start = k;
+      } else if (!occ[k] && start !== -1) {
+        var len = k - start;
+        if (len >= 2) runs.push({ start: start, end: k - 1, len: len });
+        start = -1;
+      }
+    }
+    if (start !== -1 && (occ.length - start) >= 2) {
+      runs.push({ start: start, end: occ.length - 1, len: occ.length - start });
+    }
+    return runs;
+  }
+
+  function filterMajorRuns(runs, minRatio) {
+    if (runs.length <= 1) return runs;
+    var maxLen = 0;
+    for (var i = 0; i < runs.length; i++) {
+      if (runs[i].len > maxLen) maxLen = runs[i].len;
+    }
+    var minLen = maxLen * minRatio;
+    var out = [];
+    for (var j = 0; j < runs.length; j++) {
+      if (runs[j].len >= minLen) out.push(runs[j]);
+    }
+    return out;
+  }
+
+  function detectSpriteSheetGrid(rgba, width, height) {
+    var w = Number(width) || 0;
+    var h = Number(height) || 0;
+    var bgInfo = detectOpaqueSolidBackground(rgba, w, h);
+    var fallback = suggestSheetGrid(w, h);
+    if (!rgba || w < 16 || h < 16) {
+      return {
+        cols: fallback.cols,
+        rows: fallback.rows,
+        likelySheet: fallback.likelySheet,
+        method: fallback.likelySheet ? "aspect" : "none",
+        isOpaqueSolidBg: bgInfo.isOpaqueSolidBg,
+        bgColor: bgInfo.bgColor
+      };
+    }
+
+    var step = Math.max(1, Math.floor(Math.max(w, h) / 600));
+    var sw = Math.max(1, Math.floor(w / step));
+    var sh = Math.max(1, Math.floor(h / step));
+    var xHist = new Int32Array(sw);
+    var yHist = new Int32Array(sh);
+    var useColor = bgInfo.isOpaqueSolidBg && Boolean(bgInfo.bgColor);
+    var br = useColor ? bgInfo.bgColor.r : 0;
+    var bg = useColor ? bgInfo.bgColor.g : 0;
+    var bb = useColor ? bgInfo.bgColor.b : 0;
+
+    for (var sy = 0; sy < sh; sy++) {
+      var gy = sy * step;
+      var rowOff = gy * w;
+      for (var sx = 0; sx < sw; sx++) {
+        var o = (rowOff + sx * step) * 4;
+        var isFg = useColor
+          ? Math.max(Math.abs(rgba[o] - br), Math.abs(rgba[o + 1] - bg), Math.abs(rgba[o + 2] - bb)) > 26
+          : rgba[o + 3] >= 16;
+        if (isFg) {
+          xHist[sx] += 1;
+          yHist[sy] += 1;
+        }
+      }
+    }
+
+    var xRuns = filterMajorRuns(extractOccupiedRuns(xHist, sh), 0.25);
+    var yRuns = filterMajorRuns(extractOccupiedRuns(yHist, sw), 0.35);
+
+    if (xRuns.length >= 2 && xRuns.length <= 16 && yRuns.length >= 1 && yRuns.length <= 12) {
+      return {
+        cols: xRuns.length,
+        rows: yRuns.length,
+        likelySheet: true,
+        method: "projection",
+        isOpaqueSolidBg: bgInfo.isOpaqueSolidBg,
+        bgColor: bgInfo.bgColor
+      };
+    }
+
+    return {
+      cols: fallback.cols,
+      rows: fallback.rows,
+      likelySheet: fallback.likelySheet,
+      method: fallback.likelySheet ? "aspect" : "none",
+      isOpaqueSolidBg: bgInfo.isOpaqueSolidBg,
+      bgColor: bgInfo.bgColor
+    };
+  }
+
   function analyzeSpriteSheet(rgba, width, height, options) {
     var opts = options || {};
     var cols = Math.max(2, Math.min(16, Math.round(Number(opts.cols) || 6)));
-    var rows = Math.max(1, Math.min(8, Math.round(Number(opts.rows) || 1)));
+    var rows = Math.max(1, Math.min(12, Math.round(Number(opts.rows) || 1)));
     var rowIndex = Math.max(0, Math.min(rows - 1, Math.round(Number(opts.rowIndex) || 0)));
     var cellW = Math.floor(width / cols);
     var cellH = Math.floor(height / rows);
     var yStart = rowIndex * cellH;
+    var bgInfo = detectOpaqueSolidBackground(rgba, width, height);
+    var usedColorMask = bgInfo.isOpaqueSolidBg && Boolean(bgInfo.bgColor);
+    var br = usedColorMask ? bgInfo.bgColor.r : 0;
+    var bg = usedColorMask ? bgInfo.bgColor.g : 0;
+    var bb = usedColorMask ? bgInfo.bgColor.b : 0;
 
     var frames = [];
     var nonEmpty = [];
@@ -1250,8 +1423,11 @@
         for (var lx = 0; lx < cellW; lx++) {
           var gx = xStart + lx;
           if (gx >= width) break;
-          var a = rgba[(gy * width + gx) * 4 + 3];
-          if (a >= 16) {
+          var o = (gy * width + gx) * 4;
+          var isFg = usedColorMask
+            ? Math.max(Math.abs(rgba[o] - br), Math.abs(rgba[o + 1] - bg), Math.abs(rgba[o + 2] - bb)) > 26
+            : rgba[o + 3] >= 16;
+          if (isFg) {
             if (lx < minX) minX = lx;
             if (lx > maxX) maxX = lx;
             if (ly < minY) minY = ly;
@@ -1295,6 +1471,9 @@
       covCheck = { id: "cell_coverage", title: "칸 채움", status: "warn", metric: nonEmpty.length + " / " + cols + "칸", detail: "빈 칸이 " + emptyCount + "개 있어요. 칸 수(cols) 설정이 실제 시트와 맞는지 확인하세요." };
     } else {
       covCheck = { id: "cell_coverage", title: "칸 채움", status: "pass", metric: cols + " / " + cols + "칸", detail: "모든 칸에 프레임 내용이 들어 있어요." };
+    }
+    if (usedColorMask) {
+      covCheck.detail += " (원본 배경이 불투명 단색이라 배경색 기준으로 측정했어요 — 게임 투입 전 에셋 가공 탭에서 누끼 처리 권장)";
     }
 
     var heightCheck;
@@ -1345,6 +1524,7 @@
       rowIndex: rowIndex,
       cellW: cellW,
       cellH: cellH,
+      usedColorMask: usedColorMask,
       frames: frames,
       checks: checks,
       overall: summarizeOverall(checks)
@@ -1364,6 +1544,7 @@
     buildSampleAiMetricsJson: buildSampleAiMetricsJson,
     buildDiscrepancyFixPrompt: buildDiscrepancyFixPrompt,
     suggestSheetGrid: suggestSheetGrid,
+    detectSpriteSheetGrid: detectSpriteSheetGrid,
     analyzeSpriteSheet: analyzeSpriteSheet
   };
 });

@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>게임 캐릭터 프롬프트 도구</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a35'/%3E%3Cpath d='M9 9h6v6H9zm8 0h6v6h-6zM9 17h14v6H9z' fill='%23e8f2ee'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=0.6.1" />
+  <link rel="stylesheet" href="styles.css?v=0.6.2" />
 </head>
 <body>
   <div class="app-shell">
@@ -331,6 +331,10 @@
               <input type="checkbox" id="proc-trim" checked />
               <span>자동 여백 자르기 (투명 바운딩 박스 Trim)</span>
             </label>
+            <div id="proc-sheet-guard" class="handoff-role-hint proc-sheet-guard" role="status" hidden>
+              <span id="proc-sheet-guard-text"></span>
+              <button type="button" id="proc-sheet-preserve-btn" class="btn btn-secondary btn-sm">원본 격자 유지 + 배경만 투명화</button>
+            </div>
             <div class="mode-group">
               <span class="mode-group-label">출력 규격 프리셋</span>
               <div class="action-buttons">
@@ -802,7 +806,8 @@
                   <button type="button" id="qa-cols-6" class="btn-seg is-active" aria-pressed="true">6</button>
                   <button type="button" id="qa-cols-8" class="btn-seg" aria-pressed="false">8</button>
                 </div>
-                <button type="button" id="qa-cols-auto" class="btn btn-secondary btn-sm">비율 자동 추정</button>
+                <input type="number" id="qa-cols-input" class="qa-num-input" min="2" max="16" value="6" aria-label="가로 칸 수 직접 입력" />
+                <button type="button" id="qa-cols-auto" class="btn btn-secondary btn-sm">격자 자동 감지</button>
               </div>
               <div class="sub-opt-row">
                 <span class="equip-usage-label">세로 줄</span>
@@ -811,7 +816,10 @@
                   <button type="button" id="qa-rows-2" class="btn-seg" aria-pressed="false">2</button>
                   <button type="button" id="qa-rows-3" class="btn-seg" aria-pressed="false">3</button>
                   <button type="button" id="qa-rows-4" class="btn-seg" aria-pressed="false">4</button>
+                  <button type="button" id="qa-rows-5" class="btn-seg" aria-pressed="false">5</button>
+                  <button type="button" id="qa-rows-6" class="btn-seg" aria-pressed="false">6</button>
                 </div>
+                <input type="number" id="qa-rows-input" class="qa-num-input" min="1" max="12" value="1" aria-label="세로 줄 수 직접 입력" />
                 <label id="qa-row-select-wrap" class="qa-row-select-wrap" hidden>
                   <span>검수 행</span>
                   <select id="qa-row-select" class="role-select" aria-label="검수할 행 선택"></select>
@@ -846,6 +854,10 @@
                     <input type="checkbox" id="qa-anim-onion" />
                     <span>어니언 스킨 (이전 프레임 겹치기)</span>
                   </label>
+                  <label id="qa-anim-strip-bg-wrap" class="optional-check" hidden>
+                    <input type="checkbox" id="qa-anim-strip-bg" checked />
+                    <span>단색 배경 임시 제거 (미리보기)</span>
+                  </label>
                 </div>
               </div>
               <div class="qa-sheet-metrics-col">
@@ -858,20 +870,20 @@
     </section>
   </div>
 
-  <script src="src/color-metrics.js?v=0.6.1"></script>
-  <script src="src/analysis-cache.js?v=0.6.1"></script>
-  <script src="src/image-inspector.js?v=0.6.1"></script>
-  <script src="src/state.js?v=0.6.1"></script>
-  <script src="src/parser.js?v=0.6.1"></script>
-  <script src="src/rules.js?v=0.6.1"></script>
-  <script src="src/assembler.js?v=0.6.1"></script>
-  <script src="src/storage.js?v=0.6.1"></script>
-  <script src="src/asset-processor.js?v=0.6.1"></script>
-  <script src="src/asset-quality.js?v=0.6.1"></script>
-  <script src="src/model3d-inspector.js?v=0.6.1"></script>
-  <script src="src/asset-handoff.js?v=0.6.1"></script>
-  <script src="src/app.js?v=0.6.1"></script>
-  <script src="src/processor-ui.js?v=0.6.1"></script>
-  <script src="src/diagnostics-ui.js?v=0.6.1"></script>
+  <script src="src/color-metrics.js?v=0.6.2"></script>
+  <script src="src/analysis-cache.js?v=0.6.2"></script>
+  <script src="src/image-inspector.js?v=0.6.2"></script>
+  <script src="src/state.js?v=0.6.2"></script>
+  <script src="src/parser.js?v=0.6.2"></script>
+  <script src="src/rules.js?v=0.6.2"></script>
+  <script src="src/assembler.js?v=0.6.2"></script>
+  <script src="src/storage.js?v=0.6.2"></script>
+  <script src="src/asset-processor.js?v=0.6.2"></script>
+  <script src="src/asset-quality.js?v=0.6.2"></script>
+  <script src="src/model3d-inspector.js?v=0.6.2"></script>
+  <script src="src/asset-handoff.js?v=0.6.2"></script>
+  <script src="src/app.js?v=0.6.2"></script>
+  <script src="src/processor-ui.js?v=0.6.2"></script>
+  <script src="src/diagnostics-ui.js?v=0.6.2"></script>
 </body>
 </html>

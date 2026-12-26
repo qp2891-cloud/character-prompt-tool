@@ -1923,6 +1923,22 @@ kbd {
   gap: 6px;
 }
 
+.proc-sheet-guard {
+  margin-bottom: 10px;
+}
+
+.qa-num-input {
+  width: 58px;
+  padding: 4px 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  text-align: center;
+}
+
 .qa-frame-pill {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.8rem;

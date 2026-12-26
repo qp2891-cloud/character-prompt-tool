@@ -586,6 +586,11 @@
       drawInspectionOverlays(ctx, dx, dy, drawW, drawH, opts.overlayData, assetCanvas.width, assetCanvas.height);
     }
 
+    // Optional v0.6.2 sprite sheet cut-line grid overlay with active row & cell highlight
+    if (!opts.eyedropperMode && opts.sheetGridOverlay) {
+      drawSheetGridOverlay(ctx, dx, dy, drawW, drawH, opts.sheetGridOverlay);
+    }
+
     return {
       dx: dx,
       dy: dy,
@@ -733,6 +738,52 @@
       }
     }
 
+    ctx.restore();
+  }
+
+  function drawSheetGridOverlay(ctx, dx, dy, drawW, drawH, grid) {
+    var cols = Math.max(1, Number(grid.cols) || 1);
+    var rows = Math.max(1, Number(grid.rows) || 1);
+    var rowIndex = Math.max(0, Math.min(rows - 1, Number(grid.rowIndex) || 0));
+    var frameIndex = Math.max(0, Math.min(cols - 1, Number(grid.frameIndex) || 0));
+    var cellW = drawW / cols;
+    var cellH = drawH / rows;
+    var cw = ctx.canvas.width;
+    var ch = ctx.canvas.height;
+
+    ctx.save();
+    // Active row highlight
+    var ry = dy + rowIndex * cellH;
+    ctx.fillStyle = "rgba(16, 185, 129, 0.12)";
+    ctx.fillRect(dx, ry, drawW, cellH);
+
+    // Uniform cut-line grid
+    ctx.strokeStyle = "rgba(22, 58, 53, 0.38)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var c = 0; c <= cols; c++) {
+      var lx = Math.round(dx + c * cellW) + 0.5;
+      ctx.moveTo(lx, dy);
+      ctx.lineTo(lx, dy + drawH);
+    }
+    for (var r = 0; r <= rows; r++) {
+      var ly = Math.round(dy + r * cellH) + 0.5;
+      ctx.moveTo(dx, ly);
+      ctx.lineTo(dx + drawW, ly);
+    }
+    ctx.stroke();
+
+    // Active row border
+    ctx.strokeStyle = "rgba(16, 185, 129, 0.85)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(dx + 0.5, ry + 0.5, Math.max(0, drawW - 1), Math.max(0, cellH - 1));
+
+    // Active cell highlight
+    var cx = dx + frameIndex * cellW;
+    ctx.strokeStyle = "#f97316";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx + 1, ry + 1, Math.max(0, cellW - 2), Math.max(0, cellH - 2));
+    drawTagLabel(ctx, (rowIndex + 1) + "행·" + (frameIndex + 1), cx, ry - 18, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
     ctx.restore();
   }
 

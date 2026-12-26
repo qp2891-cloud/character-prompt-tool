@@ -1487,3 +1487,48 @@ test("character role persistence: saved & restored in normal and QuotaExceeded f
   storageMod.disableAndClear(mem);
   assert.equal(mem.length, 0);
 });
+
+// --- v0.6.2 Multi-row & Opaque-Background Sprite Sheet Tests ---
+
+test("v0.6.2 detectSpriteSheetGrid detects opaque solid-bg 5x8 sheet accurately", () => {
+  const w = 400;
+  const h = 250;
+  const cw = 50;
+  const ch = 50;
+  const bg = [230, 231, 235, 255];
+  const fg = [52, 58, 66, 255];
+  const buf = makeRgbaBuffer(w, h, (x, y) => {
+    const lx = x % cw;
+    const ly = y % ch;
+    return lx >= 12 && lx <= 37 && ly >= 6 && ly <= 45 ? fg : bg;
+  });
+
+  const det = assetQuality.detectSpriteSheetGrid(buf, w, h);
+  assert.equal(det.likelySheet, true);
+  assert.equal(det.method, "projection");
+  assert.equal(det.isOpaqueSolidBg, true);
+  assert.equal(det.cols, 8);
+  assert.equal(det.rows, 5);
+
+  const rep = assetQuality.analyzeSpriteSheet(buf, w, h, { cols: det.cols, rows: det.rows, rowIndex: 2 });
+  assert.equal(rep.usedColorMask, true);
+  assert.equal(rep.checks.length, 3);
+  const byId = (id) => rep.checks.find((c) => c.id === id);
+  assert.equal(byId("cell_coverage").status, "pass");
+  assert.match(byId("cell_coverage").detail, /불투명 단색/);
+  assert.equal(byId("height_consistency").status, "pass");
+  assert.equal(byId("foot_jitter").status, "pass");
+});
+
+test("v0.6.2 detectSpriteSheetGrid ignores single character with small floating overhead speck", () => {
+  const w = 128;
+  const h = 128;
+  const buf = makeRgbaBuffer(w, h, (x, y) => {
+    const inBody = x >= 44 && x <= 84 && y >= 24 && y <= 116;
+    const inSpeck = x >= 60 && x <= 66 && y >= 6 && y <= 10;
+    return inBody || inSpeck ? [30, 40, 50, 255] : [0, 0, 0, 0];
+  });
+  const det = assetQuality.detectSpriteSheetGrid(buf, w, h);
+  assert.equal(det.likelySheet, false);
+  assert.equal(det.isOpaqueSolidBg, false);
+});

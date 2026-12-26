@@ -206,6 +206,19 @@ def main():
         # Grounded 1.8m glTF 2.0 binary (.glb) fixture for v0.6 3D diagnostics
         hero_glb = tmp / "hero_lowpoly.glb"
         hero_glb.write_bytes(make_glb_bytes())
+        # Synthetic opaque solid-gray 5x8 sprite sheet (400x250, 50x50 cells) for v0.6.2 tests
+        sheet_5x8_png = tmp / "sheet_5x8_opaque.png"
+        sheet_5x8_png.write_bytes(
+            make_png_bytes(
+                400,
+                250,
+                lambda x, y: (
+                    (52, 58, 66, 255)
+                    if (12 <= (x % 50) <= 37 and 6 <= (y % 50) <= 45)
+                    else (230, 231, 235, 255)
+                ),
+            )
+        )
 
         # Extract ZIP to a folder with Korean characters and spaces (build temp ZIP if missing)
         effective_zip = ZIP_PATH
@@ -976,8 +989,71 @@ def main():
                 page.set_viewport_size({"width": 1280, "height": 900})
 
             diag_body_txt = page.inner_text("body")
-            # Switch back to processor tab for v0.4 handoff checks below
+            # 5) v0.6.2 Multi-row opaque solid-bg 5x8 sprite sheet guard & auto-detection
             page.click("#tab-processor")
+            page.set_input_files("#proc-file-input", str(sheet_5x8_png))
+            page.wait_for_timeout(160)
+            guard_vis = page.is_visible("#proc-sheet-guard")
+            guard_txt = page.inner_text("#proc-sheet-guard-text")
+            page.click("#proc-sheet-preserve-btn")
+            page.wait_for_timeout(160)
+            preserved_check = page.evaluate(
+                """async () => {
+                    const st = window.CPT.processor.getState();
+                    const blob = await window.CPT.processor.exportPngBlob();
+                    const buf = new Uint8Array(await blob.arrayBuffer());
+                    const view = new DataView(buf.buffer);
+                    const ihdrW = view.getUint32(16, false);
+                    const ihdrH = view.getUint32(20, false);
+                    const url = URL.createObjectURL(blob);
+                    const img = await new Promise((res, rej) => {
+                        const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url;
+                    });
+                    const c = document.createElement('canvas'); c.width = ihdrW; c.height = ihdrH;
+                    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+                    URL.revokeObjectURL(url);
+                    const cornerAlpha = ctx.getImageData(0, 0, 1, 1).data[3];
+                    return { preset: st.preset, trim: st.trimEnabled, ihdrW, ihdrH, cornerAlpha };
+                }"""
+            )
+            page.click("#tab-diagnostics")
+            page.set_input_files("#diag-file-input", str(sheet_5x8_png))
+            page.wait_for_timeout(200)
+            s58_state = page.evaluate("() => window.CPT.diagnostics.getSheetState()")
+            s58_rep = page.evaluate("() => window.CPT.diagnostics.getSheetReport()")
+            strip_bg_vis = page.is_visible("#qa-anim-strip-bg-wrap")
+            sheet_pane_vis = page.is_visible("#qa-pane-sheet")
+            row_opts = page.evaluate("() => Array.from(document.querySelectorAll('#qa-row-select option')).map(o => o.textContent)")
+            s58_by_id = {c["id"]: c for c in s58_rep["checks"]}
+            record(
+                "E2E-27f7 v0.6.2 Opaque 5x8 sheet triggers processor guard, preserves 400x250 PNG, and auto-detects 8x5 in diagnostics",
+                guard_vis
+                and ("8열 × 5행" in guard_txt)
+                and preserved_check["preset"] == "original"
+                and preserved_check["trim"] is False
+                and preserved_check["ihdrW"] == 400
+                and preserved_check["ihdrH"] == 250
+                and preserved_check["cornerAlpha"] == 0
+                and sheet_pane_vis
+                and strip_bg_vis
+                and s58_state["cols"] == 8
+                and s58_state["rows"] == 5
+                and "5행" in row_opts
+                and s58_by_id["cell_coverage"]["status"] == "pass"
+                and s58_by_id["height_consistency"]["status"] == "pass"
+                and s58_by_id["foot_jitter"]["status"] == "pass",
+                f"guard={guard_txt!r}, preserved={preserved_check}, s58={s58_state}",
+            )
+
+            # Switch back to processor tab for v0.4 handoff checks below
+            page.set_input_files("#proc-file-input", str(ivory_char_png))
+            page.click("#tab-processor")
+            page.click("#proc-preset-sprite")
+            page.click("#proc-size-128")
+            page.check("#proc-trim", force=True)
+            page.check("#proc-pixelate", force=True)
+            page.click("#proc-px-64")
+            page.check("#proc-save-pixelated", force=True)
             page.wait_for_timeout(120)
 
             # --- 10e2. v0.4 Universal 2D/3D Standalone AI Handoff Generator E2E Tests ---
