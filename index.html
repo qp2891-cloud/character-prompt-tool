@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>게임 캐릭터 프롬프트 도구</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a35'/%3E%3Cpath d='M9 9h6v6H9zm8 0h6v6h-6zM9 17h14v6H9z' fill='%23e8f2ee'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=0.6.0" />
+  <link rel="stylesheet" href="styles.css?v=0.6.1" />
 </head>
 <body>
   <div class="app-shell">
@@ -455,6 +455,23 @@
         </div>
         <p class="proc-hint">별도 외부 툴 없이 대화형 AI와 코딩 에이전트만으로 누끼 딴 기준 그림을 2D·3D 게임 에셋으로 가공·연동하는 실행 지시문을 자동 조립해요.</p>
 
+        <div class="handoff-role-bar" role="region" aria-label="캐릭터 외형 변화 유형">
+          <div class="handoff-role-head">
+            <span class="mode-group-label">캐릭터 외형 변화 유형</span>
+            <span id="handoff-role-auto-badge" class="qa-badge is-info" hidden>교체형 조건 감지됨</span>
+          </div>
+          <div class="segmented-group handoff-role-toggle" role="group" aria-label="캐릭터 외형 변화 유형 선택">
+            <button type="button" id="ho-role-fixed" class="btn-seg is-active" aria-pressed="true">고정 외형 (적군·NPC)</button>
+            <button type="button" id="ho-role-customizable" class="btn-seg" aria-pressed="false">장비·복장 교체형 (플레이어블)</button>
+          </div>
+          <div id="handoff-role-hint" class="handoff-role-hint" hidden>
+            <span id="handoff-role-hint-text"></span>
+            <button type="button" id="handoff-role-apply-hint" class="btn btn-secondary btn-sm">장비·복장 교체형으로 전환</button>
+          </div>
+        </div>
+
+        <div id="handoff-guard-banner" class="inline-notice handoff-guard-banner" role="status" aria-live="polite" hidden></div>
+
         <div class="handoff-pipeline-tabs" role="group" aria-label="단독 AI 에셋화 모드 선택">
           <button type="button" id="handoff-mode-2d-sprite" class="btn btn-chip is-active" data-mode="sprite_2d" aria-pressed="true">2D 동작 스프라이트 시트</button>
           <button type="button" id="handoff-mode-2d-dir" class="btn btn-chip" data-mode="multidir_2d" aria-pressed="false">2D 다방향 시트</button>
@@ -841,20 +858,20 @@
     </section>
   </div>
 
-  <script src="src/color-metrics.js?v=0.6.0"></script>
-  <script src="src/analysis-cache.js?v=0.6.0"></script>
-  <script src="src/image-inspector.js?v=0.6.0"></script>
-  <script src="src/state.js?v=0.6.0"></script>
-  <script src="src/parser.js?v=0.6.0"></script>
-  <script src="src/rules.js?v=0.6.0"></script>
-  <script src="src/assembler.js?v=0.6.0"></script>
-  <script src="src/storage.js?v=0.6.0"></script>
-  <script src="src/asset-processor.js?v=0.6.0"></script>
-  <script src="src/asset-quality.js?v=0.6.0"></script>
-  <script src="src/model3d-inspector.js?v=0.6.0"></script>
-  <script src="src/asset-handoff.js?v=0.6.0"></script>
-  <script src="src/app.js?v=0.6.0"></script>
-  <script src="src/processor-ui.js?v=0.6.0"></script>
-  <script src="src/diagnostics-ui.js?v=0.6.0"></script>
+  <script src="src/color-metrics.js?v=0.6.1"></script>
+  <script src="src/analysis-cache.js?v=0.6.1"></script>
+  <script src="src/image-inspector.js?v=0.6.1"></script>
+  <script src="src/state.js?v=0.6.1"></script>
+  <script src="src/parser.js?v=0.6.1"></script>
+  <script src="src/rules.js?v=0.6.1"></script>
+  <script src="src/assembler.js?v=0.6.1"></script>
+  <script src="src/storage.js?v=0.6.1"></script>
+  <script src="src/asset-processor.js?v=0.6.1"></script>
+  <script src="src/asset-quality.js?v=0.6.1"></script>
+  <script src="src/model3d-inspector.js?v=0.6.1"></script>
+  <script src="src/asset-handoff.js?v=0.6.1"></script>
+  <script src="src/app.js?v=0.6.1"></script>
+  <script src="src/processor-ui.js?v=0.6.1"></script>
+  <script src="src/diagnostics-ui.js?v=0.6.1"></script>
 </body>
 </html>

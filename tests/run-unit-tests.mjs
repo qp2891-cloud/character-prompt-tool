@@ -821,52 +821,58 @@ test("v0.4 mode 4: universal 2D/3D equipment auto-includes Face-First in step 1 
 });
 
 test("v0.4 exhaustive external-tool audit: literal ZERO forbidden tool names across ALL prompts, UI, source, and docs", () => {
-  // 1. All 4 handoff modes across all combinations
-  for (const e2 of assetHandoff.ENGINES_2D_SPRITE) {
-    for (const fr of assetHandoff.FRAMES_2D) {
-      const r = assetHandoff.buildHandoffPrompt(
-        { mode: "sprite_2d", engine2d: e2.id, actions2d: assetHandoff.ACTIONS_2D.map((a) => a.id), frames2d: fr },
-        {},
-        {}
-      );
-      assert.doesNotMatch(r.promptText, FORBIDDEN_TOOL_RE);
-      assert.doesNotMatch(r.summary, FORBIDDEN_TOOL_RE);
-    }
-  }
-  for (const ds of assetHandoff.DIR_SETS_2D) {
-    for (const ed of assetHandoff.ENGINES_2D_DIR) {
-      const r = assetHandoff.buildHandoffPrompt(
-        { mode: "multidir_2d", dirSet2d: ds.id, engineDir2d: ed.id },
-        {},
-        {}
-      );
-      assert.doesNotMatch(r.promptText, FORBIDDEN_TOOL_RE);
-      assert.doesNotMatch(r.summary, FORBIDDEN_TOOL_RE);
-    }
-  }
-  for (const bm of assetHandoff.BUILD_MODES_3D) {
-    for (const e3 of assetHandoff.ENGINES_3D) {
-      for (const st of assetHandoff.STYLES_3D) {
+  // 1. All 4 handoff modes across all combinations (both fixed & customizable roles)
+  for (const role of ["fixed", "customizable"]) {
+    for (const e2 of assetHandoff.ENGINES_2D_SPRITE) {
+      for (const fr of assetHandoff.FRAMES_2D) {
         const r = assetHandoff.buildHandoffPrompt(
-          { mode: "char_3d", buildMode3d: bm.id, engine3d: e3.id, style3d: st.id, motions3d: assetHandoff.MOTIONS_3D.map((m) => m.id) },
+          { characterRole: role, mode: "sprite_2d", engine2d: e2.id, actions2d: assetHandoff.ACTIONS_2D.map((a) => a.id), frames2d: fr },
           {},
           {}
         );
         assert.doesNotMatch(r.promptText, FORBIDDEN_TOOL_RE);
         assert.doesNotMatch(r.summary, FORBIDDEN_TOOL_RE);
+        if (r.guardBanner) assert.doesNotMatch(r.guardBanner.text, FORBIDDEN_TOOL_RE);
       }
     }
-  }
-  for (const method of assetHandoff.EQUIP_METHODS) {
-    for (const slot of assetHandoff.EQUIP_SLOTS) {
-      for (const ee of assetHandoff.ENGINES_EQUIP) {
+    for (const ds of assetHandoff.DIR_SETS_2D) {
+      for (const ed of assetHandoff.ENGINES_2D_DIR) {
         const r = assetHandoff.buildHandoffPrompt(
-          { mode: "equip_universal", equipMethod: method.id, equipSlot: slot.id, engineEquip: ee.id },
+          { characterRole: role, mode: "multidir_2d", dirSet2d: ds.id, engineDir2d: ed.id },
           {},
           {}
         );
         assert.doesNotMatch(r.promptText, FORBIDDEN_TOOL_RE);
         assert.doesNotMatch(r.summary, FORBIDDEN_TOOL_RE);
+        if (r.guardBanner) assert.doesNotMatch(r.guardBanner.text, FORBIDDEN_TOOL_RE);
+      }
+    }
+    for (const bm of assetHandoff.BUILD_MODES_3D) {
+      for (const e3 of assetHandoff.ENGINES_3D) {
+        for (const st of assetHandoff.STYLES_3D) {
+          const r = assetHandoff.buildHandoffPrompt(
+            { characterRole: role, mode: "char_3d", buildMode3d: bm.id, engine3d: e3.id, style3d: st.id, motions3d: assetHandoff.MOTIONS_3D.map((m) => m.id) },
+            {},
+            {}
+          );
+          assert.doesNotMatch(r.promptText, FORBIDDEN_TOOL_RE);
+          assert.doesNotMatch(r.summary, FORBIDDEN_TOOL_RE);
+          if (r.guardBanner) assert.doesNotMatch(r.guardBanner.text, FORBIDDEN_TOOL_RE);
+        }
+      }
+    }
+    for (const method of assetHandoff.EQUIP_METHODS) {
+      for (const slot of assetHandoff.EQUIP_SLOTS) {
+        for (const ee of assetHandoff.ENGINES_EQUIP) {
+          const r = assetHandoff.buildHandoffPrompt(
+            { characterRole: role, mode: "equip_universal", equipMethod: method.id, equipSlot: slot.id, engineEquip: ee.id },
+            {},
+            {}
+          );
+          assert.doesNotMatch(r.promptText, FORBIDDEN_TOOL_RE);
+          assert.doesNotMatch(r.summary, FORBIDDEN_TOOL_RE);
+          if (r.guardBanner) assert.doesNotMatch(r.guardBanner.text, FORBIDDEN_TOOL_RE);
+        }
       }
     }
   }
@@ -1364,4 +1370,120 @@ test("v0.6 model3d: AI metrics compare detects match, floating socket mismatch, 
   assert.match(fixPrompt, /허공/);
   assert.doesNotMatch(fixPrompt, /C:\\Users\\secret/);
   assert.match(fixPrompt, /로컬 경로 제외/);
+});
+
+// --- v0.5 Character Role Branching & Guardrail Tests ---
+
+test("character role detector: detects slotCount and customizable keywords, ignores plain fixed NPC/enemy", () => {
+  const sSlot = rules.detectCustomizableCharacter({ projectContext: { slotCount: "6개 신체 슬롯" }, currentInputText: "" });
+  assert.equal(sSlot.detected, true);
+  assert.match(sSlot.summary, /신체 슬롯 수 입력됨/);
+
+  for (const kw of ["주인공 로봇", "플레이어블 캐릭터", "장비 교체 가능", "복장 변경 지원", "커스터마이징 유닛"]) {
+    const sig = rules.detectCustomizableCharacter({ projectContext: {}, currentInputText: kw });
+    assert.equal(sig.detected, true, `Expected detection for: ${kw}`);
+    assert.match(sig.summary, /교체형 키워드 감지/);
+  }
+
+  const fixedNpc = rules.detectCustomizableCharacter({ projectContext: {}, currentInputText: "경비 드론 적군 NPC" });
+  assert.equal(fixedNpc.detected, false);
+  assert.equal(fixedNpc.reasons.length, 0);
+});
+
+test("character role branching: 2D sprite & multidir enforce Base Body + anchors.json ONLY in customizable mode", () => {
+  for (const mode of ["sprite_2d", "multidir_2d"]) {
+    const fixedRes = assetHandoff.buildHandoffPrompt(
+      { characterRole: "fixed", mode, engine2d: "threejs", engineDir2d: "threejs" },
+      { filename: "asset_sprite_128.png" },
+      { equipmentNote: "오른팔 커터" }
+    );
+    assert.equal(fixedRes.characterRole, "fixed");
+    assert.equal(fixedRes.guardBanner, null);
+    assert.doesNotMatch(fixedRes.promptText, /Base Body/);
+    assert.doesNotMatch(fixedRes.promptText, /anchors\.json/);
+
+    const customRes = assetHandoff.buildHandoffPrompt(
+      { characterRole: "customizable", mode, engine2d: "threejs", engineDir2d: "threejs" },
+      { filename: "asset_sprite_128.png" },
+      { equipmentNote: "오른팔 커터" }
+    );
+    assert.equal(customRes.characterRole, "customizable");
+    assert.equal(customRes.guardBanner.kind, "warn");
+    assert.match(customRes.guardBanner.text, /조합 수가 폭발/);
+    assert.match(customRes.promptText, /기본 몸체\(Base Body\)/);
+    assert.match(customRes.promptText, /anchors\.json/);
+    assert.match(customRes.promptText, /x, y/);
+    assert.match(customRes.promptText, /rot/);
+    assert.match(customRes.promptText, /zOrder/);
+    assert.match(customRes.promptText, /머리카락이나 망토에 과하게 가려지지 않도록/);
+    assert.match(customRes.promptText, /종이인형 분리/);
+    assert.doesNotMatch(customRes.promptText, FORBIDDEN_TOOL_RE);
+  }
+});
+
+test("character role branching: 3D mode adds ok banner, base body A-pose, attach/detach, and swap verification", () => {
+  const res = assetHandoff.buildHandoffPrompt(
+    { characterRole: "customizable", mode: "char_3d", buildMode3d: "code_mesh", engine3d: "threejs", style3d: "pixel_3d", motions3d: ["idle", "walk"] },
+    { filename: "asset_square_1024.png" },
+    { slotCount: "6개 신체 슬롯" }
+  );
+  assert.equal(res.guardBanner.kind, "ok");
+  assert.match(res.guardBanner.text, /가장 유리한 구조/);
+  assert.match(res.promptText, /기본 몸체\(Base Body\) A-포즈/);
+  assert.match(res.promptText, /6개 신체 슬롯/);
+  assert.match(res.promptText, /attach/);
+  assert.match(res.promptText, /detach/);
+  assert.match(res.promptText, /장비 교체 전후 스크린샷 검수/);
+  assert.doesNotMatch(res.promptText, FORBIDDEN_TOOL_RE);
+});
+
+test("character role branching: equip_universal adds 2D attachment origin or 3D (0, 0, 0) socket alignment", () => {
+  const eq2d = assetHandoff.buildHandoffPrompt(
+    { characterRole: "customizable", mode: "equip_universal", equipMethod: "2d_overlay", equipSlot: "rarm", engineEquip: "phaser" },
+    { filename: "asset_sprite_128.png" },
+    {}
+  );
+  assert.equal(eq2d.guardBanner.kind, "ok");
+  assert.match(eq2d.promptText, /결합 원점\(손잡이·등판 마운트·이마 기준점\)/);
+  assert.match(eq2d.promptText, /anchors\.json/);
+
+  const eq3d = assetHandoff.buildHandoffPrompt(
+    { characterRole: "customizable", mode: "equip_universal", equipMethod: "3d_socket", equipSlot: "core", engineEquip: "threejs" },
+    { filename: "asset_square_1024.png" },
+    {}
+  );
+  assert.equal(eq3d.guardBanner.kind, "ok");
+  assert.match(eq3d.promptText, /소켓 원점 \(0, 0, 0\) 기준 정렬/);
+  assert.match(eq3d.promptText, /attach/);
+});
+
+test("character role persistence: saved & restored in normal and QuotaExceeded fallback, cleared on reset/off", () => {
+  const mem = makeMemoryStorage();
+  storageMod.setEnabled(true, mem);
+  const store = stateMod.createStore();
+  assert.equal(store.getSnapshot().characterRole, "fixed");
+  store.setCharacterRole("customizable");
+  assert.equal(store.getSnapshot().characterRole, "customizable");
+
+  const saveRes = storageMod.saveSnapshot(store.getSnapshot(), mem);
+  assert.equal(saveRes.saved, true);
+  const restored = stateMod.createStore();
+  restored.hydrateSnapshot(storageMod.loadSnapshot(mem));
+  assert.equal(restored.getSnapshot().characterRole, "customizable");
+
+  // QuotaExceededError fallback still preserves characterRole
+  const tightMem = makeMemoryStorage(true, 650);
+  storageMod.setEnabled(true, tightMem);
+  store.addAsset(makeFakeAsset({ previewUrl: "data:image/png;base64," + "A".repeat(2000) }));
+  const qRes = storageMod.saveSnapshot(store.getSnapshot(), tightMem);
+  assert.equal(qRes.imagesOmitted, true);
+  const qRestored = stateMod.createStore();
+  qRestored.hydrateSnapshot(storageMod.loadSnapshot(tightMem));
+  assert.equal(qRestored.getSnapshot().characterRole, "customizable");
+
+  // Reset character reverts to fixed; disableAndClear removes keys
+  store.resetCharacter();
+  assert.equal(store.getSnapshot().characterRole, "fixed");
+  storageMod.disableAndClear(mem);
+  assert.equal(mem.length, 0);
 });

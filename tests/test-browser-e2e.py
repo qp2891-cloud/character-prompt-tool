@@ -1132,6 +1132,130 @@ def main():
                 f"forbidden_hits={forbidden_hits}",
             )
 
+            # 6b) Character Role Branching & Guardrails (고정 외형 vs 장비·복장 교체형)
+            # Clear prompt tab context first to check pure fixed default
+            page.click("#reset-btn")
+            page.click("#tab-processor")
+            page.click("#handoff-mode-2d-sprite")
+            page.wait_for_timeout(120)
+            banner_hidden_default = page.evaluate("() => document.getElementById('handoff-guard-banner').hidden")
+            fixed_prompt_txt = page.input_value("#handoff-output")
+            record(
+                "E2E-27m1 Character role defaults to fixed with no guard banner or anchors.json",
+                banner_hidden_default is True
+                and ("anchors.json" not in fixed_prompt_txt)
+                and ("Base Body" not in fixed_prompt_txt),
+            )
+
+            # Capture BEFORE screenshot (fixed mode)
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.locator("#proc-handoff-panel").scroll_into_view_if_needed()
+                page.wait_for_timeout(120)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v05g_fixed_desktop_1280.png"), full_page=False)
+
+            # Enter slotCount + customizable keyword in prompt tab -> auto-detection badge & hint appear
+            page.click("#tab-prompt")
+            if not page.is_visible("#ctx-slots"):
+                page.click("#project-details > summary")
+            page.fill("#ctx-slots", "6개 신체 슬롯")
+            page.fill("#request-input", "플레이어블 주인공 장비 교체")
+            page.click("#tab-processor")
+            page.wait_for_timeout(120)
+            auto_badge_vis = page.is_visible("#handoff-role-auto-badge")
+            hint_vis = page.is_visible("#handoff-role-hint")
+            page.click("#handoff-role-apply-hint")
+            page.wait_for_timeout(120)
+            hint_after_vis = page.is_visible("#handoff-role-hint")
+            custom_2d_banner = page.inner_text("#handoff-guard-banner")
+            custom_2d_txt = page.input_value("#handoff-output")
+            record(
+                "E2E-27m2 Auto-detect shows hint, switches to customizable, warns on 2D & injects Base Body + anchors.json",
+                auto_badge_vis
+                and hint_vis
+                and (not hint_after_vis)
+                and ("조합 수가 폭발" in custom_2d_banner)
+                and ("기본 몸체(Base Body)" in custom_2d_txt)
+                and ("anchors.json" in custom_2d_txt),
+            )
+
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.locator("#proc-handoff-panel").scroll_into_view_if_needed()
+                page.wait_for_timeout(120)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v05g_custom_2d_desktop_1280.png"), full_page=False)
+                page.set_viewport_size({"width": 375, "height": 812})
+                page.locator("#proc-handoff-panel").scroll_into_view_if_needed()
+                page.wait_for_timeout(120)
+                cg_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                page.screenshot(path=str(SCREENSHOT_DIR / "v05g_custom_mobile_375.png"), full_page=False)
+                record(
+                    "E2E-27m3 Customizable guard banner/toggle mobile viewport (375px) has zero horizontal overflow",
+                    cg_overflow <= 1,
+                    f"overflow={cg_overflow}px",
+                )
+                page.set_viewport_size({"width": 1280, "height": 900})
+
+            # Verify 3D customizable positive banner & attach/detach + equip_universal origins
+            page.click("#handoff-mode-3d-char")
+            custom_3d_banner = page.inner_text("#handoff-guard-banner")
+            custom_3d_txt = page.input_value("#handoff-output")
+            if SCREENSHOT_DIR is not None:
+                page.locator("#proc-handoff-panel").scroll_into_view_if_needed()
+                page.wait_for_timeout(120)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v05g_custom_3d_desktop_1280.png"), full_page=False)
+
+            page.click("#handoff-mode-equip")
+            page.click("#ho-eq-method-2d")
+            custom_eq_2d = page.input_value("#handoff-output")
+            page.click("#ho-eq-method-3d")
+            custom_eq_3d = page.input_value("#handoff-output")
+            custom_dom_txt = page.inner_text("#proc-handoff-panel")
+            cg_forbidden = [
+                f"{lbl}:{kw}"
+                for lbl, txt in [
+                    ("custom_dom", custom_dom_txt),
+                    ("custom_2d", custom_2d_txt),
+                    ("custom_3d", custom_3d_txt),
+                    ("custom_eq_2d", custom_eq_2d),
+                    ("custom_eq_3d", custom_eq_3d),
+                ]
+                for kw in forbidden_kws
+                if kw in txt.lower()
+            ]
+            record(
+                "E2E-27m4 3D ok banner, attach/detach, equip origins & zero forbidden tools in customizable mode",
+                ("가장 유리한 구조" in custom_3d_banner)
+                and ("attach" in custom_3d_txt and "detach" in custom_3d_txt)
+                and ("결합 원점(손잡이·등판 마운트·이마 기준점)" in custom_eq_2d)
+                and ("소켓 원점 (0, 0, 0) 기준 정렬" in custom_eq_3d)
+                and len(cg_forbidden) == 0,
+                f"forbidden={cg_forbidden}",
+            )
+
+            # Verify localStorage persists characterRole across reload, resets on 새 캐릭터, clears on OFF
+            page.check("#storage-toggle", force=True)
+            page.wait_for_timeout(80)
+            page.reload()
+            page.wait_for_selector("#request-input")
+            restored_role = page.evaluate("() => window.CPT.app.getState().characterRole")
+            page.click("#tab-processor")
+            restored_btn_active = page.evaluate("() => document.getElementById('ho-role-customizable').classList.contains('is-active')")
+            page.click("#reset-btn")
+            role_after_reset = page.evaluate("() => window.CPT.app.getState().characterRole")
+            page.uncheck("#storage-toggle", force=True)
+            ls_after_cg = page.evaluate("() => localStorage.length")
+            record(
+                "E2E-27m5 localStorage persists characterRole across reload, resets on 새 캐릭터, clears on OFF",
+                restored_role == "customizable"
+                and restored_btn_active is True
+                and role_after_reset == "fixed"
+                and ls_after_cg == 0,
+                f"restored={restored_role}, active={restored_btn_active}, reset={role_after_reset}, ls={ls_after_cg}",
+            )
+
             # 7) Switch to 3D mode (longest labels) & clean clipboard feedback for desktop/mobile screenshots
             page.click("#handoff-mode-3d-char")
             page.click("#ho-3d-build-code")

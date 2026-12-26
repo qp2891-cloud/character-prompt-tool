@@ -91,6 +91,7 @@
       savedAt: Date.now(),
       imagesOmittedDueToQuota: Boolean(imagesOmitted),
       activeMode: snapshot.activeMode || "auto",
+      characterRole: snapshot.characterRole === "customizable" ? "customizable" : "fixed",
       equipUsage: snapshot.equipUsage === "2d" ? "2d" : "3d",
       currentInputText: typeof snapshot.currentInputText === "string" ? snapshot.currentInputText : "",
       originalDescription: typeof snapshot.originalDescription === "string" ? snapshot.originalDescription : "",

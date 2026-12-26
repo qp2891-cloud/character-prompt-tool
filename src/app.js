@@ -962,6 +962,7 @@
   // Expose minimal read-only inspection helper only when debugging manually
   window.CPT.app = {
     getState: function () { return store.getSnapshot(); },
+    setCharacterRole: function (role) { return store.setCharacterRole(role); },
     getLastPrompt: function () { return lastAssembled ? lastAssembled.promptText : ""; },
     getLastPlan: function () { return lastPlan; },
     inspectFile: handleFiles

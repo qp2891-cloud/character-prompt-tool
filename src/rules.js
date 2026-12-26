@@ -17,6 +17,39 @@
 })(typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : this, function (parser) {
   "use strict";
 
+  var CUSTOMIZABLE_KEYWORD_RE = /(주인공|플레이어블|장비\s*교체|복장\s*변경|복장\s*교체|커스터마이징|교체형|갈아입|착탈식?)/;
+
+  function detectCustomizableCharacter(snapshotOrCtx, extraText) {
+    var src = snapshotOrCtx || {};
+    var ctx = src.projectContext && typeof src.projectContext === "object"
+      ? src.projectContext
+      : src;
+    var reasons = [];
+
+    var rawSlot = typeof ctx.slotCount === "string" ? ctx.slotCount.trim() : "";
+    if (rawSlot) {
+      reasons.push("신체 슬롯 수 입력됨");
+    }
+
+    var combined = [
+      typeof ctx.equipmentNote === "string" ? ctx.equipmentNote : "",
+      typeof ctx.notes === "string" ? ctx.notes : "",
+      typeof src.currentInputText === "string" ? src.currentInputText : "",
+      typeof src.originalDescription === "string" ? src.originalDescription : "",
+      typeof extraText === "string" ? extraText : ""
+    ].join(" ");
+    var match = CUSTOMIZABLE_KEYWORD_RE.exec(combined);
+    if (match && match[1]) {
+      reasons.push("교체형 키워드 감지(" + match[1].trim() + ")");
+    }
+
+    return {
+      detected: reasons.length > 0,
+      reasons: reasons,
+      summary: reasons.join(" · ")
+    };
+  }
+
   function parseProjectContext(projectCtx) {
     var ctx = projectCtx || {};
     var vp = parser.extractViewpoint(ctx.viewpoint || "");
@@ -465,6 +498,7 @@
     var equipUsage = parsed.equipUsage || snap.equipUsage || "3d";
     var hasEquipContext = Boolean(project.rawSlotCount || project.rawEquipmentNote);
     var missingFrontReference = Boolean(attachmentPlan.missingFrontReference);
+    var customizableSignal = detectCustomizableCharacter(snap, parsed.rawText);
 
     // Build explicit rule flags with contradiction elimination
     var rules = [];
@@ -680,6 +714,9 @@
     if (intent === "method_advice" && slotInfo.hasMultiSlotSwap) {
       proposals.push("기본 몸체 1개 + 고정 장비 1개 + 교체형 팔 1개 최소 시험 우선");
     }
+    if (customizableSignal.detected && intent !== "game_diagnosis" && intent !== "standalone_equip") {
+      proposals.push("교체형 캐릭터 감지(" + customizableSignal.summary + ") — 에셋 가공 탭에서 '장비·복장 교체형' 모드 사용 권장");
+    }
 
     var taskSummary = {
       intent: intent,
@@ -720,6 +757,7 @@
       traits: traits,
       symptom: symptom,
       equipUsage: equipUsage,
+      customizableSignal: customizableSignal,
       missingFrontReference: missingFrontReference,
       project: project,
       originalDescription: snap.originalDescription || "",
@@ -736,6 +774,7 @@
   }
 
   return {
-    resolvePlan: resolvePlan
+    resolvePlan: resolvePlan,
+    detectCustomizableCharacter: detectCustomizableCharacter
   };
 });

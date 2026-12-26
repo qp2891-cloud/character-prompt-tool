@@ -1,5 +1,27 @@
 # 검증 기록 — 게임 캐릭터 프롬프트 도구
 
+## 캐릭터 역할별(고정 외형 vs 장비·복장 교체형) 자동 분기 및 가드레일 검증 (2026-12-26)
+
+- 작업 브랜치: `feat/v0.5-customizable-character-guard` (기준: `feat/v0.6-diagnostics-tab-2d-3d` `6aa78d5`, **`main` 병합·푸시 전 로컬 커밋 상태**)
+- 주요 변경:
+  - `src/state.js` / `src/storage.js` / `src/app.js`: `characterRole`(`"fixed"` 기본값 / `"customizable"`) 상태 추가, `setCharacterRole()` 노출, `localStorage` 임시 저장(`ON` 시 일반 저장·`QuotaExceededError` 폴백 모두 복원, `새 캐릭터`·토글 `OFF` 시 초기화/삭제).
+  - `src/rules.js`: 순수 감지 함수 `detectCustomizableCharacter()` 추가(`신체 슬롯 수` 입력 또는 `주인공`, `플레이어블`, `장비 교체`, `복장 변경`, `복장 교체`, `커스터마이징`, `교체형`, `갈아입`, `착탈식` 키워드 감지 시 `customizableSignal` 및 권장 제안 반환).
+  - `src/asset-handoff.js`: `CHARACTER_ROLES` 추가 및 4개 모드 분기:
+    - `고정 외형 (적군·NPC)`: 기존 v0.4 간결 양산 지시문 유지(`guardBanner: null`, `Base Body`·`anchors.json` 미포함).
+    - `장비·복장 교체형 (플레이어블)` + **2D 동작/다방향 시트**: 조합 폭발 경고 배너(`warn`) + 1단계 `기본 몸체(Base Body)` 및 부착 지점 가림 방지 + 2단계 `anchors.json`(`x, y`, `rot`, `zOrder`) 오버레이 및 종이인형 UI 분리/3D 소켓 전환 대안 안내.
+    - `장비·복장 교체형 (플레이어블)` + **3D 캐릭터 에셋화**: 긍정 추천 배너(`ok`) + `기본 몸체(Base Body) A-포즈` + 슬롯별 본/소켓 포인트 + 런타임 `attach`/`detach` + **장비 교체 전후 스크린샷 검수**.
+    - `장비·복장 교체형 (플레이어블)` + **장비·파츠(2D/3D)**: 2D `결합 원점(손잡이·등판 마운트·이마 기준점)` 명시, 3D `소켓 원점 (0, 0, 0) 기준 정렬`.
+  - `index.html` / `styles.css` / `src/processor-ui.js`: `게임 에셋화 지시문` 패널 상단에 2버튼 세그먼트 토글, 자동 감지 배지, 1클릭 전환 추천 힌트, 경고/추천 배너 추가(`word-break: keep-all`), 캐시 버스팅 `?v=0.6.1` 갱신.
+- 검증 결과:
+  - 단위 테스트 (`node --test tests/run-unit-tests.mjs`): **54 PASS / 0 FAIL / 0 SKIP** *(기존 49건 회귀 + 캐릭터 역할 감지·2D/3D/장비 분기·`localStorage` 저장/폴백 5건 + 양쪽 역할 전 조합 금지 외부 툴명 0건 감사)*
+  - 브라우저 E2E (`python tests/test-browser-e2e.py`): **56 PASS / 0 FAIL / 0 SKIP** *(기본 고정 외형, 자동 감지 배지·힌트·1클릭 전환, 2D 경고 배너/`Base Body`/`anchors.json`, 3D 긍정 배너/`attach`/`detach`, 장비 원점 정렬, `localStorage` 새로고침 복원/초기화/OFF 삭제, 3개 탭 DOM 및 생성 지시문 금지 외부 툴명 0건, 외부 HTTP 요청 0건, 콘솔/페이지 오류 0건, 모바일 `375×812` 가로 넘침 `0px`)*
+  - 시각 점검: `v05g_fixed_desktop_1280.png`, `v05g_custom_2d_desktop_1280.png`, `v05g_custom_3d_desktop_1280.png`, `v05g_custom_mobile_375.png` 직접 열람 점검 완료 — 토글·배너·한글 줄바꿈(`keep-all`)·레이아웃 이상 없음.
+  - 개인정보·로컬 경로 감사 및 금지 외부 툴명 리터럴 감사(19개 파일): **0건**.
+- 미검증 항목 (`NOT_VERIFIED`):
+  - 실제 생성형 AI로 뽑은 기본 몸체 시트와 별도 장비 PNG의 `anchors.json` 실게임 오버레이 정합성
+  - 실제 3D 엔진 런타임 `attach`/`detach` 장비 교체 결과 및 최대 프레임 멈춤(ms)
+  - Edge·Firefox·Safari, 실제 모바일 기기 및 원격 배포 상태(`main` 병합·푸시 전)
+
 ## v0.6 전용 `에셋 진단` 탭 (2D 스프라이트 · 3D `.glb`/`.gltf` 공용 점검) 검증 (2026-12-26)
 
 - 작업 브랜치: `feat/v0.6-diagnostics-tab-2d-3d` (기준: `main` `e019776`, **`main` 병합·푸시 전 로컬 커밋 상태**)

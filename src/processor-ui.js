@@ -67,6 +67,13 @@
     downloadFeedback: document.getElementById("proc-download-feedback"),
 
     handoffPanel: document.getElementById("proc-handoff-panel"),
+    hoRoleFixed: document.getElementById("ho-role-fixed"),
+    hoRoleCustomizable: document.getElementById("ho-role-customizable"),
+    handoffRoleAutoBadge: document.getElementById("handoff-role-auto-badge"),
+    handoffRoleHint: document.getElementById("handoff-role-hint"),
+    handoffRoleHintText: document.getElementById("handoff-role-hint-text"),
+    handoffRoleApplyHint: document.getElementById("handoff-role-apply-hint"),
+    handoffGuardBanner: document.getElementById("handoff-guard-banner"),
     handoffMode2dSprite: document.getElementById("handoff-mode-2d-sprite"),
     handoffMode2dDir: document.getElementById("handoff-mode-2d-dir"),
     handoffMode3dChar: document.getElementById("handoff-mode-3d-char"),
@@ -248,6 +255,29 @@
   function renderHandoff() {
     if (!AH || !state.handoff || !el.handoffOutput) return;
     var ho = state.handoff;
+    var appSnap = CPT.app && typeof CPT.app.getState === "function" ? CPT.app.getState() : null;
+    if (appSnap && (appSnap.characterRole === "customizable" || appSnap.characterRole === "fixed")) {
+      ho.characterRole = appSnap.characterRole;
+    } else if (ho.characterRole !== "customizable") {
+      ho.characterRole = "fixed";
+    }
+
+    setToggleBtn(el.hoRoleFixed, ho.characterRole === "fixed");
+    setToggleBtn(el.hoRoleCustomizable, ho.characterRole === "customizable");
+
+    var sig = CPT.rules && typeof CPT.rules.detectCustomizableCharacter === "function" && appSnap
+      ? CPT.rules.detectCustomizableCharacter(appSnap)
+      : { detected: false, summary: "" };
+    if (el.handoffRoleAutoBadge) {
+      el.handoffRoleAutoBadge.hidden = !sig.detected;
+    }
+    if (el.handoffRoleHint) {
+      var showHint = Boolean(sig.detected && ho.characterRole === "fixed");
+      el.handoffRoleHint.hidden = !showHint;
+      if (showHint && el.handoffRoleHintText) {
+        el.handoffRoleHintText.textContent = "교체형 조건 감지(" + sig.summary + "). 조합 수 폭발을 막으려면 교체형 모드로 전환하세요.";
+      }
+    }
 
     setToggleBtn(el.handoffMode2dSprite, ho.mode === "sprite_2d");
     setToggleBtn(el.handoffMode2dDir, ho.mode === "multidir_2d");
@@ -312,6 +342,18 @@
 
     var result = AH.buildHandoffPrompt(ho, buildProcessorInfoForHandoff(), readProjectContext());
     state.lastHandoffResult = result;
+
+    if (el.handoffGuardBanner) {
+      if (result.guardBanner && result.guardBanner.text) {
+        el.handoffGuardBanner.hidden = false;
+        el.handoffGuardBanner.className = "inline-notice handoff-guard-banner is-" + (result.guardBanner.kind === "warn" ? "warn" : "ok");
+        el.handoffGuardBanner.textContent = result.guardBanner.text;
+      } else {
+        el.handoffGuardBanner.hidden = true;
+        el.handoffGuardBanner.textContent = "";
+        el.handoffGuardBanner.className = "inline-notice handoff-guard-banner";
+      }
+    }
 
     if (el.handoffHeadNote) {
       el.handoffHeadNote.hidden = !result.isHeadSlot;
@@ -967,6 +1009,31 @@
           updateHandoff(function (ho) { mutator(ho, pair[1]); });
         });
       });
+    }
+
+    function setRole(nextRole) {
+      var normalized = nextRole === "customizable" ? "customizable" : "fixed";
+      setHandoffCopyFeedback("", "");
+      if (CPT.app && typeof CPT.app.setCharacterRole === "function") {
+        var changed = CPT.app.setCharacterRole(normalized);
+        if (!changed) {
+          state.handoff.characterRole = normalized;
+          renderHandoff();
+        }
+      } else {
+        state.handoff.characterRole = normalized;
+        renderHandoff();
+      }
+    }
+
+    if (el.hoRoleFixed) {
+      el.hoRoleFixed.addEventListener("click", function () { setRole("fixed"); });
+    }
+    if (el.hoRoleCustomizable) {
+      el.hoRoleCustomizable.addEventListener("click", function () { setRole("customizable"); });
+    }
+    if (el.handoffRoleApplyHint) {
+      el.handoffRoleApplyHint.addEventListener("click", function () { setRole("customizable"); });
     }
 
     bindPairs([

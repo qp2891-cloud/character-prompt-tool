@@ -53,6 +53,7 @@
       defectTargetAssetId: null,
       defectFrameSpec: null, // { type: "single" | "sheet", frameIndex: number | null, totalFrames: number | null }
       activeMode: "auto", // auto | base_design | idle | walk | local_edit | game_diagnosis | method_advice | pose_3d_front | pose_3d_multiview | standalone_equip
+      characterRole: "fixed", // "fixed" | "customizable"
       equipUsage: "3d", // "3d" | "2d"
       currentInputText: "",
       projectContext: {
@@ -290,6 +291,15 @@
       return true;
     }
 
+    function setCharacterRole(role) {
+      var normalized = role === "customizable" ? "customizable" : "fixed";
+      if (state.characterRole === normalized) return false;
+      pushUndo();
+      state.characterRole = normalized;
+      emit();
+      return true;
+    }
+
     function hydrateSnapshot(saved) {
       if (!saved || typeof saved !== "object" || Array.isArray(saved)) return false;
       uploadSeq += 1;
@@ -297,6 +307,7 @@
       var fresh = createEmptySnapshot(sessionCounter);
 
       fresh.activeMode = ALLOWED_MODES.indexOf(saved.activeMode) !== -1 ? saved.activeMode : "auto";
+      fresh.characterRole = saved.characterRole === "customizable" ? "customizable" : "fixed";
       fresh.equipUsage = saved.equipUsage === "2d" ? "2d" : "3d";
       fresh.currentInputText = typeof saved.currentInputText === "string" ? saved.currentInputText : "";
       fresh.originalDescription = typeof saved.originalDescription === "string" ? saved.originalDescription : "";
@@ -416,6 +427,7 @@
       removeAsset: removeAsset,
       setInputText: setInputText,
       setMode: setMode,
+      setCharacterRole: setCharacterRole,
       setEquipUsage: setEquipUsage,
       hydrateSnapshot: hydrateSnapshot,
       setOriginalDescription: setOriginalDescription,

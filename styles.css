@@ -1959,6 +1959,62 @@ kbd {
   padding: 20px;
 }
 
+.handoff-role-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
+.handoff-role-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.handoff-role-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.handoff-role-toggle .btn-seg {
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.handoff-role-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px dashed var(--accent);
+  color: var(--text);
+  font-size: 0.82rem;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.handoff-guard-banner {
+  margin: 0 0 12px;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 .handoff-pipeline-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -2063,6 +2119,21 @@ kbd {
 
   .handoff-panel {
     padding: 15px 14px;
+  }
+
+  .handoff-role-bar {
+    padding: 10px;
+  }
+
+  .handoff-role-toggle {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .handoff-role-hint {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .handoff-grid {

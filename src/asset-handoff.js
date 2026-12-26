@@ -24,6 +24,26 @@
   var WINDOWS_PATH_RE = /[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\?)+/g;
   var UNIX_PATH_RE = /(?:^|[\s"'(\[])\/(?:Users|home|tmp|var|mnt|opt|etc)\/[^\s"')\]\r\n]+/g;
 
+  var CHARACTER_ROLES = [
+    { id: "fixed", label: "고정 외형 (적군·NPC)" },
+    { id: "customizable", label: "장비·복장 교체형 (플레이어블)" }
+  ];
+
+  var BANNER_2D_CUSTOMIZABLE = {
+    kind: "warn",
+    text: "장비·복장 교체형 캐릭터는 무기·방어구를 시트에 함께 그리면 조합 수가 폭발합니다. 기본 몸체(장비 제외) 시트 + 프레임별 앵커(anchors.json) 오버레이 방식으로 자동 전환했습니다."
+  };
+
+  var BANNER_3D_CUSTOMIZABLE = {
+    kind: "ok",
+    text: "장비·복장 교체형 캐릭터에 가장 유리한 구조입니다. 기본 몸체 + 슬롯별 본/소켓 부착 지시문을 자동 포함했습니다."
+  };
+
+  var BANNER_EQUIP_CUSTOMIZABLE = {
+    kind: "ok",
+    text: "교체형 장비 파츠 모드입니다. 실시간 장착 시 어긋남을 막기 위해 결합 원점 및 소켓 원점 (0, 0, 0) 정렬 규칙을 자동 포함했습니다."
+  };
+
   var MODES = [
     { id: "sprite_2d", label: "2D 동작 시트", title: "2D 동작 스프라이트 시트 → 엔진 연동" },
     { id: "multidir_2d", label: "2D 다방향 시트", title: "2D 다방향 시트 → 이동 방향 연동" },
@@ -156,6 +176,7 @@
 
   function getDefaultHandoffOptions() {
     return {
+      characterRole: "fixed",
       mode: "sprite_2d",
       engine2d: "threejs",
       actions2d: ["idle", "walk"],
@@ -234,6 +255,7 @@
   }
 
   function buildSprite2dPrompt(opts, assetCtx) {
+    var isCustom = opts.characterRole === "customizable";
     var engine = findById(ENGINES_2D_SPRITE, opts.engine2d);
     var actions = normalizeMulti(opts.actions2d, ACTIONS_2D, ["idle", "walk"]);
     var frames = FRAMES_2D.indexOf(Number(opts.frames2d)) !== -1 ? Number(opts.frames2d) : 6;
@@ -256,11 +278,16 @@
       "[에셋 정보]",
       "- 기준 파일: " + assetCtx.filename,
       "- 출력 규격: " + assetCtx.sizeLabel,
-      "- 픽셀화 상태: " + assetCtx.pixelStatusText,
+      "- 픽셀화 상태: " + assetCtx.pixelStatusText
+    ];
+    if (isCustom) {
+      lines.push("- 캐릭터 유형: 장비·복장 교체형 (플레이어블) — 기본 몸체 + anchors.json 오버레이");
+    }
+    lines.push(
       "- 대상 엔진: " + engine.label,
       "- 필요 동작: " + actionLabels + " (" + actions.length + "종)",
       "- 동작별 프레임 수: " + frames + "프레임"
-    ];
+    );
 
     if (assetCtx.projectBits.length > 0) {
       lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
@@ -276,11 +303,18 @@
       "4. 각 동작은 첫 프레임을 끝에 중복 넣지 말고 마지막 프레임에서 첫 프레임으로 자연스럽게 루프되게 구성해 줘."
     );
 
+    var s1Idx = 5;
     if (assetCtx.viewpoint) {
-      lines.push("5. 프로젝트 시점(" + assetCtx.viewpoint + ")을 전 프레임에서 일관되게 유지해 줘.");
+      lines.push((s1Idx++) + ". 프로젝트 시점(" + assetCtx.viewpoint + ")을 전 프레임에서 일관되게 유지해 줘.");
     }
-    if (assetCtx.equipmentNote) {
-      lines.push((assetCtx.viewpoint ? "6. " : "5. ") + "장비 메모(" + assetCtx.equipmentNote + ")의 형태와 파지·장착 위치를 전 프레임에서 유지해 줘.");
+    if (isCustom) {
+      lines.push((s1Idx++) + ". 무기, 방패, 백팩, 착탈식 외투를 모두 제외한 깔끔한 기본 몸체(Base Body) 상태로만 시트를 생성해 줘.");
+      lines.push((s1Idx++) + ". 머리·양손·등 부착 지점이 머리카락이나 망토에 과하게 가려지지 않도록 유지해 줘.");
+      if (assetCtx.equipmentNote) {
+        lines.push((s1Idx++) + ". 장비 메모(" + assetCtx.equipmentNote + ")에 적힌 착탈식 장비는 기본 몸체 시트에 그리지 말고 별도 장비 PNG로 분리해 줘.");
+      }
+    } else if (assetCtx.equipmentNote) {
+      lines.push((s1Idx++) + ". 장비 메모(" + assetCtx.equipmentNote + ")의 형태와 파지·장착 위치를 전 프레임에서 유지해 줘.");
     }
 
     lines.push(
@@ -289,14 +323,24 @@
       "1. 1단계 결과 시트를 스크립트로 받아 외곽 연결 영역 기준 자동 누끼(Flood-Fill) 처리해 줘.",
       "2. 행(" + actions.length + "개 동작) × 열(" + frames + "프레임) 균일 셀로 슬라이스하고 투명 여백을 정리해 줘.",
       "3. 모든 프레임을 발바닥 중앙(Bottom-Center) 피벗 기준으로 정렬하고, 프레임 좌표·크기·피벗·동작별 구간/루프를 담은 `sprite.json` 메타데이터를 생성해 줘.",
-      "4. " + engineGuide,
-      "5. 별도 작업 브랜치로 분리해 작업하고, 적용 전후 스크린샷 육안 검수(머리 크기·발바닥 접지·흔들림 확인) 및 최대 프레임 멈춤(ms) 점검 결과를 보고해 줘."
+      "4. " + engineGuide
     );
+    if (isCustom) {
+      lines.push(
+        "5. `sprite.json` 외에 프레임별 슬롯 앵커 좌표(`x, y`), 회전각(`rot`), 레이어 순서(`zOrder`)를 담은 `anchors.json`을 생성하고 별도 장비 PNG 실시간 오버레이 합성 로직을 연동해 줘.",
+        "6. 현실적 범위 안내: 무기·방패·백팩·헤드기어 같은 부착형 슬롯은 필드 오버레이로 처리하고, 몸통·바지 전체 복장 교체까지 필요하다면 인벤토리/개조 UI 종이인형 분리 또는 3D 본 소켓 모드 전환을 함께 안내해 줘.",
+        "7. 별도 작업 브랜치로 분리해 작업하고, 적용 전후 스크린샷 육안 검수(머리 크기·발바닥 접지·흔들림·앵커 오차 확인) 및 최대 프레임 멈춤(ms) 점검 결과를 보고해 줘."
+      );
+    } else {
+      lines.push("5. 별도 작업 브랜치로 분리해 작업하고, 적용 전후 스크린샷 육안 검수(머리 크기·발바닥 접지·흔들림 확인) 및 최대 프레임 멈춤(ms) 점검 결과를 보고해 줘.");
+    }
 
     return {
       mode: "sprite_2d",
+      characterRole: isCustom ? "customizable" : "fixed",
+      guardBanner: isCustom ? BANNER_2D_CUSTOMIZABLE : null,
       title: "2D 동작 스프라이트 시트 → 엔진 연동",
-      summary: engine.label + " · " + actionLabels + " · 각 " + frames + "프레임 (" + assetCtx.filename + ")",
+      summary: engine.label + " · " + actionLabels + " · 각 " + frames + "프레임" + (isCustom ? " · 기본 몸체+앵커" : "") + " (" + assetCtx.filename + ")",
       contextBadges: buildContextBadges(assetCtx),
       isHeadSlot: false,
       promptText: lines.map(sanitizeText).join("\n")
@@ -304,6 +348,7 @@
   }
 
   function buildMultidir2dPrompt(opts, assetCtx) {
+    var isCustom = opts.characterRole === "customizable";
     var dirSet = findById(DIR_SETS_2D, opts.dirSet2d);
     var engine = findById(ENGINES_2D_DIR, opts.engineDir2d);
 
@@ -324,10 +369,15 @@
       "[에셋 정보]",
       "- 기준 파일: " + assetCtx.filename,
       "- 출력 규격: " + assetCtx.sizeLabel,
-      "- 픽셀화 상태: " + assetCtx.pixelStatusText,
+      "- 픽셀화 상태: " + assetCtx.pixelStatusText
+    ];
+    if (isCustom) {
+      lines.push("- 캐릭터 유형: 장비·복장 교체형 (플레이어블) — 기본 몸체 + anchors.json 오버레이");
+    }
+    lines.push(
       "- 방향 구성: " + dirSet.label + " — " + dirSet.directions,
       "- 대상 엔진: " + engine.label
-    ];
+    );
 
     if (assetCtx.projectBits.length > 0) {
       lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
@@ -342,8 +392,15 @@
       "3. 그림자 없는 단색 배경 위에 각 방향을 같은 간격과 같은 발바닥 선으로 배치해 줘."
     );
 
-    if (assetCtx.equipmentNote) {
-      lines.push("4. 장비 메모(" + assetCtx.equipmentNote + ")가 보이는 각도와 좌우 장착 위치가 모든 방향에서 일관되게 이어지도록 그려 줘.");
+    var mdIdx = 4;
+    if (isCustom) {
+      lines.push((mdIdx++) + ". 무기, 방패, 백팩, 착탈식 외투를 모두 제외한 깔끔한 기본 몸체(Base Body) 상태로만 시트를 생성해 줘.");
+      lines.push((mdIdx++) + ". 머리·양손·등 부착 지점이 머리카락이나 망토에 과하게 가려지지 않도록 유지해 줘.");
+      if (assetCtx.equipmentNote) {
+        lines.push((mdIdx++) + ". 장비 메모(" + assetCtx.equipmentNote + ")에 적힌 착탈식 장비는 기본 몸체 시트에 그리지 말고 별도 장비 PNG로 분리해 줘.");
+      }
+    } else if (assetCtx.equipmentNote) {
+      lines.push((mdIdx++) + ". 장비 메모(" + assetCtx.equipmentNote + ")가 보이는 각도와 좌우 장착 위치가 모든 방향에서 일관되게 이어지도록 그려 줘.");
     }
 
     lines.push(
@@ -351,14 +408,24 @@
       "[2단계 · 코딩 에이전트용 — 방향 분할 및 이동 전환 연동]",
       "1. 1단계 결과 시트를 외곽 연결 영역 기준 자동 누끼(Flood-Fill) 처리한 뒤 " + dirSet.count + "개 방향으로 분할해 줘.",
       "2. 모든 방향 이미지를 발바닥 중앙(Bottom-Center) 피벗 기준으로 정렬해 방향 전환 시 캐릭터가 튀지 않게 맞춰 줘.",
-      "3. " + engineGuide,
-      "4. 별도 작업 브랜치로 분리해 작업하고, 방향 전환 전후 스크린샷 육안 검수(비대칭 장비·손 위치·발바닥 정렬 확인) 결과를 보고해 줘."
+      "3. " + engineGuide
     );
+    if (isCustom) {
+      lines.push(
+        "4. `sprite.json` 외에 방향별·프레임별 슬롯 앵커 좌표(`x, y`), 회전각(`rot`), 레이어 순서(`zOrder`)를 담은 `anchors.json`을 생성하고 별도 장비 PNG 실시간 오버레이 합성 로직을 연동해 줘.",
+        "5. 현실적 범위 안내: 무기·방패·백팩·헤드기어 같은 부착형 슬롯은 필드 오버레이로 처리하고, 몸통·바지 전체 복장 교체까지 필요하다면 인벤토리/개조 UI 종이인형 분리 또는 3D 본 소켓 모드 전환을 함께 안내해 줘.",
+        "6. 별도 작업 브랜치로 분리해 작업하고, 방향 전환 및 장비 착용 전후 스크린샷 육안 검수 결과를 보고해 줘."
+      );
+    } else {
+      lines.push("4. 별도 작업 브랜치로 분리해 작업하고, 방향 전환 전후 스크린샷 육안 검수(비대칭 장비·손 위치·발바닥 정렬 확인) 결과를 보고해 줘.");
+    }
 
     return {
       mode: "multidir_2d",
+      characterRole: isCustom ? "customizable" : "fixed",
+      guardBanner: isCustom ? BANNER_2D_CUSTOMIZABLE : null,
       title: "2D 다방향 시트 → 이동 방향 연동",
-      summary: dirSet.label + " · " + engine.label + " (" + assetCtx.filename + ")",
+      summary: dirSet.label + " · " + engine.label + (isCustom ? " · 기본 몸체+앵커" : "") + " (" + assetCtx.filename + ")",
       contextBadges: buildContextBadges(assetCtx),
       isHeadSlot: false,
       promptText: lines.map(sanitizeText).join("\n")
@@ -366,6 +433,7 @@
   }
 
   function buildChar3dPrompt(opts, assetCtx) {
+    var isCustom = opts.characterRole === "customizable";
     var buildMode = findById(BUILD_MODES_3D, opts.buildMode3d);
     var engine = findById(ENGINES_3D, opts.engine3d);
     var style = findById(STYLES_3D, opts.style3d);
@@ -404,6 +472,7 @@
       styleLine = "렌더링 스타일은 **픽셀화 3D (깍두기/HD-2D)**(`" + (engine.id === "threejs" ? "RenderPixelatedPass 또는 저해상도 RenderTarget + NearestFilter" : engine.id === "godot4" ? "SubViewport 저해상도/Pixel Shader + Nearest 필터" : "저해상도 RenderTexture + Point 필터") + "`)로 적용해 얼굴·눈·장비 실루엣 가독성을 확인해 줘.";
     }
 
+    var slotSpecText = assetCtx.slotCount || "기본 6슬롯";
     var socketLine = engine.id === "godot4"
       ? "장비 슬롯 부착용 본/소켓 포인트(`head`, `rarm`, `larm`, `core`, `legs`, `shell`)를 `Node3D`/`BoneAttachment3D` 앵커로 정의해 줘."
       : engine.id === "unity"
@@ -416,12 +485,17 @@
       "[에셋 정보]",
       "- 기준 파일: " + assetCtx.filename,
       "- 출력 규격: " + assetCtx.sizeLabel,
-      "- 픽셀화 상태: " + assetCtx.pixelStatusText,
+      "- 픽셀화 상태: " + assetCtx.pixelStatusText
+    ];
+    if (isCustom) {
+      lines.push("- 캐릭터 유형: 장비·복장 교체형 (플레이어블) — 기본 몸체 + 슬롯별 본/소켓 부착");
+    }
+    lines.push(
       "- 3D 제작 방식: " + buildMode.label,
       "- 대상 엔진: " + engine.label,
       "- 렌더링 스타일: " + style.label,
       "- 필요 모션: " + motionLabels + " (" + motions.length + "종)"
-    ];
+    );
 
     if (assetCtx.projectBits.length > 0) {
       lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
@@ -432,22 +506,38 @@
       "[1단계 · 대화형 이미지 AI용 — 3D 입체 구조 참조용 측면·후면 기준본 정리]",
       "방금 저장한 1024×1024 투명 A-포즈 정면 기준본(" + pngHint + ")을 첨부할게.",
       "1. 정면 기준본과 머리 크기, 신체 비율, 전체 높이(정수리~발바닥 정렬), 색감, 의상 디테일이 100% 일치하는 **측면(Side)·후면(Back) 기준본**을 정리해 줘.",
-      "2. 원근 왜곡 없는 직교 시점, 단색 무그림자 배경, 좌우 비대칭 파츠 일관성을 유지하고 기준에 없는 장식은 임의로 추가하지 마.",
+      "2. 원근 왜곡 없는 직교 시점, 단색 무그림자 배경, 좌우 비대칭 파츠 일관성을 유지하고 기준에 없는 장식은 임의로 추가하지 마."
+    );
+    if (isCustom) {
+      lines.push("3. 착탈식 장비(무기, 방패, 백팩, 외투)를 모두 제외한 **기본 몸체(Base Body) A-포즈 기준본** 상태를 유지해 줘.");
+    }
+
+    lines.push(
       "",
       "[2단계 · 코딩 에이전트용 — 단독 3D 구현 · 셰이더 · 소켓 · 검수]",
       "1. " + step2BuildLine,
       "2. " + styleLine,
-      "3. " + socketLine + (assetCtx.slotCount || assetCtx.equipmentNote ? " (프로젝트 기준: " + [assetCtx.slotCount, assetCtx.equipmentNote].filter(Boolean).join(" / ") + ")" : ""),
-      "4. 기존 `main`을 직접 건드리지 말고 별도 작업 브랜치로 분리해 구현해 줘.",
-      "5. 실행 중 최대 프레임 멈춤(ms)을 측정하고, 적용 전후 스크린샷 비교 육안 검수(비율·접지·얼굴 시인성·소켓 위치 확인) 결과를 보고해 줘."
+      "3. " + socketLine + (assetCtx.slotCount || assetCtx.equipmentNote ? " (프로젝트 기준: " + [assetCtx.slotCount, assetCtx.equipmentNote].filter(Boolean).join(" / ") + ")" : "")
     );
+    if (isCustom) {
+      lines.push(
+        "4. 슬롯 기준(" + slotSpecText + ": `head, rarm, larm, core, legs, shell`)별 런타임 **장착/탈착(`attach`/`detach`) 토글 API와 UI**를 구현해 실시간 교체가 가능하게 해 줘.",
+        "5. 기존 `main`을 직접 건드리지 말고 별도 작업 브랜치로 분리해 구현해 줘.",
+        "6. 실행 중 최대 프레임 멈춤(ms)을 측정하고, **장비 교체 전후 스크린샷 검수**(비율·접지·얼굴 시인성·소켓 위치·관통 여부 확인) 결과를 보고해 줘."
+      );
+    } else {
+      lines.push(
+        "4. 기존 `main`을 직접 건드리지 말고 별도 작업 브랜치로 분리해 구현해 줘.",
+        "5. 실행 중 최대 프레임 멈춤(ms)을 측정하고, 적용 전후 스크린샷 비교 육안 검수(비율·접지·얼굴 시인성·소켓 위치 확인) 결과를 보고해 줘."
+      );
+    }
 
     return {
       mode: "char_3d",
+      characterRole: isCustom ? "customizable" : "fixed",
+      guardBanner: isCustom ? BANNER_3D_CUSTOMIZABLE : null,
       title: "3D 캐릭터 에셋화 → 엔진 연동",
-      summary: buildMode.id === "code_mesh"
-        ? "단독 코드 메시 · " + engine.label + " · " + style.label
-        : "범용 .glb 연동 · " + engine.label + " · " + style.label,
+      summary: (buildMode.id === "code_mesh" ? "단독 코드 메시" : "범용 .glb 연동") + " · " + engine.label + " · " + style.label + (isCustom ? " · 본/소켓 교체형" : ""),
       contextBadges: buildContextBadges(assetCtx),
       isHeadSlot: false,
       promptText: lines.map(sanitizeText).join("\n")
@@ -455,6 +545,7 @@
   }
 
   function buildEquipUniversalPrompt(opts, assetCtx) {
+    var isCustom = opts.characterRole === "customizable";
     var method = findById(EQUIP_METHODS, opts.equipMethod);
     var slot = findById(EQUIP_SLOTS, opts.equipSlot);
     var engine = findById(ENGINES_EQUIP, opts.engineEquip);
@@ -479,11 +570,16 @@
       "[에셋 정보]",
       "- 기준 파일: " + assetCtx.filename,
       "- 출력 규격: " + assetCtx.sizeLabel,
-      "- 픽셀화 상태: " + assetCtx.pixelStatusText,
+      "- 픽셀화 상태: " + assetCtx.pixelStatusText
+    ];
+    if (isCustom) {
+      lines.push("- 캐릭터 유형: 장비·복장 교체형 (플레이어블)");
+    }
+    lines.push(
       "- 적용 방식: " + method.label,
       "- 장착 슬롯: " + slot.label,
       "- 대상 엔진: " + engine.label
-    ];
+    );
 
     if (assetCtx.projectBits.length > 0) {
       lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
@@ -496,12 +592,16 @@
       "1. 실제 장착 결합면(손잡이, 스트랩, 마운트)이 명확히 보이도록 정면 또는 3/4 각도로 배치해 줘."
     );
 
+    var eq1Idx = 2;
     if (isHead) {
-      lines.push("2. [Face-First · 얼굴 가림 금지 규칙 (머리 슬롯 필수)] 머리(head) 장비는 캐릭터의 눈과 얼굴 핵심 실루엣을 절대 가리지 않도록 개방형 구조 또는 이마/상단 배치로 생성해 줘.");
+      lines.push((eq1Idx++) + ". [Face-First · 얼굴 가림 금지 규칙 (머리 슬롯 필수)] 머리(head) 장비는 캐릭터의 눈과 얼굴 핵심 실루엣을 절대 가리지 않도록 개방형 구조 또는 이마/상단 배치로 생성해 줘.");
+    }
+    if (isCustom && method.id === "2d_overlay") {
+      lines.push((eq1Idx++) + ". 결합 원점(손잡이·등판 마운트·이마 기준점) 위치를 가리지 않고 명확히 드러나게 그려 줘.");
     }
 
     if (assetCtx.equipmentNote) {
-      lines.push((isHead ? "3. " : "2. ") + "장비 메모(" + assetCtx.equipmentNote + ")에 적힌 특징과 비율을 정확히 반영해 줘.");
+      lines.push((eq1Idx++) + ". 장비 메모(" + assetCtx.equipmentNote + ")에 적힌 특징과 비율을 정확히 반영해 줘.");
     }
 
     lines.push(
@@ -511,17 +611,27 @@
       "2. 인게임 **착용/해제 UI 토글**을 연결해 런타임에 `" + slot.label + "` 장비가 즉시 장착·해제되도록 구현해 줘."
     );
 
+    var eq2Idx = 3;
+    if (isCustom) {
+      if (method.id === "2d_overlay") {
+        lines.push((eq2Idx++) + ". 결합 원점(손잡이·등판 마운트·이마 기준점) 명시 규칙을 적용해 `anchors.json`의 `x, y, rot, zOrder`와 정확히 맞물리게 정렬해 줘.");
+      } else {
+        lines.push((eq2Idx++) + ". 장비 모델의 피벗을 **소켓 원점 (0, 0, 0) 기준 정렬**해 런타임 `attach`/`detach` 시 오프셋 어긋남이나 회전 뒤틀림이 없게 맞춰 줘.");
+      }
+    }
     if (isHead) {
-      lines.push("3. [Face-First · 얼굴 가림 금지 규칙 (머리 슬롯 필수)] 장착 오프셋과 스케일을 제한해 캐릭터의 눈·얼굴 핵심 실루엣이 가려지지 않도록 유지하고, 필요 시 상단·측면으로 위치를 보정해 줘.");
-      lines.push("4. 별도 작업 브랜치로 분리해 작업하고, **착용 전후 인게임 스크린샷**을 비교해 결합면 밀착·공중 뜸·관통 여부와 **얼굴 가림 없음**을 반드시 육안 검수한 뒤 보고해 줘.");
+      lines.push((eq2Idx++) + ". [Face-First · 얼굴 가림 금지 규칙 (머리 슬롯 필수)] 장착 오프셋과 스케일을 제한해 캐릭터의 눈·얼굴 핵심 실루엣이 가려지지 않도록 유지하고, 필요 시 상단·측면으로 위치를 보정해 줘.");
+      lines.push((eq2Idx++) + ". 별도 작업 브랜치로 분리해 작업하고, **착용 전후 인게임 스크린샷**을 비교해 결합면 밀착·공중 뜸·관통 여부와 **얼굴 가림 없음**을 반드시 육안 검수한 뒤 보고해 줘.");
     } else {
-      lines.push("3. 별도 작업 브랜치로 분리해 작업하고, **착용 전후 인게임 스크린샷**을 비교해 결합면 밀착·공중 뜸·관통 여부와 시인성을 육안 검수한 뒤 보고해 줘.");
+      lines.push((eq2Idx++) + ". 별도 작업 브랜치로 분리해 작업하고, **착용 전후 인게임 스크린샷**을 비교해 결합면 밀착·공중 뜸·관통 여부와 시인성을 육안 검수한 뒤 보고해 줘.");
     }
 
     return {
       mode: "equip_universal",
+      characterRole: isCustom ? "customizable" : "fixed",
+      guardBanner: isCustom ? BANNER_EQUIP_CUSTOMIZABLE : null,
       title: "장비·파츠(2D / 3D 공용) → 슬롯 장착 연동",
-      summary: slot.label + " · " + method.label + " · " + engine.label + (isHead ? " · Face-First 적용" : ""),
+      summary: slot.label + " · " + method.label + " · " + engine.label + (isHead ? " · Face-First 적용" : "") + (isCustom ? " · 교체형 정렬" : ""),
       contextBadges: buildContextBadges(assetCtx),
       isHeadSlot: isHead,
       promptText: lines.map(sanitizeText).join("\n")
@@ -531,6 +641,7 @@
   function buildHandoffPrompt(options, processorInfo, projectContext) {
     var defaults = getDefaultHandoffOptions();
     var opts = Object.assign({}, defaults, options || {});
+    opts.characterRole = opts.characterRole === "customizable" ? "customizable" : "fixed";
     var assetCtx = deriveAssetContext(processorInfo, projectContext);
 
     if (opts.mode === "multidir_2d") {
@@ -546,6 +657,7 @@
   }
 
   return {
+    CHARACTER_ROLES: CHARACTER_ROLES,
     MODES: MODES,
     ENGINES_2D_SPRITE: ENGINES_2D_SPRITE,
     ACTIONS_2D: ACTIONS_2D,
