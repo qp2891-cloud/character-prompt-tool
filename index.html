@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>게임 캐릭터 프롬프트 도구</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a35'/%3E%3Cpath d='M9 9h6v6H9zm8 0h6v6h-6zM9 17h14v6H9z' fill='%23e8f2ee'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=0.6.2" />
+  <link rel="stylesheet" href="styles.css?v=0.6.3" />
 </head>
 <body>
   <div class="app-shell">
@@ -672,6 +672,7 @@
           </div>
 
           <div id="diag-2d-stage" class="diag-stage-wrap" hidden>
+            <div id="diag-annot-hint" class="inline-notice is-ok diag-annot-hint" role="status" hidden></div>
             <div class="proc-stage diag-canvas-stage">
               <canvas id="diag-2d-canvas" width="460" height="460" aria-label="2D 에셋 진단 미리보기"></canvas>
             </div>
@@ -754,7 +755,7 @@
             <div id="qa-compare-result" class="qa-compare-result" hidden>
               <div class="qa-compare-head">
                 <span id="qa-compare-summary" class="qa-badge is-info">대조 대기 중</span>
-                <span class="qa-legend">초록 = 도구 실측 · 주황/빨강 = AI 판단</span>
+                <span class="qa-legend">초록 = 도구 실측 · 주황/빨강 = AI 판단 · 보라 = 사람 관절 · 파랑 = 사람 부위/박스</span>
               </div>
               <div class="qa-table-wrap">
                 <table class="qa-diff-table">
@@ -769,29 +770,93 @@
                   <tbody id="qa-diff-tbody"></tbody>
                 </table>
               </div>
+            </div>
 
-              <div class="qa-human-box">
-                <div class="qa-human-row">
-                  <span class="mode-group-label">사람 육안 최종 확인</span>
-                  <div class="segmented-group">
-                    <button type="button" id="qa-human-pass" class="btn-seg" aria-pressed="false">일치함 · 통과</button>
-                    <button type="button" id="qa-human-mismatch" class="btn-seg" aria-pressed="false">어긋남 · 수정 필요</button>
+            <div id="qa-human-box" class="qa-human-box" hidden>
+              <div class="qa-human-row">
+                <span class="mode-group-label">사람 육안 최종 확인</span>
+                <div class="segmented-group">
+                  <button type="button" id="qa-human-pass" class="btn-seg" aria-pressed="false">일치함 · 통과</button>
+                  <button type="button" id="qa-human-mismatch" class="btn-seg" aria-pressed="false">어긋남 · 수정 필요</button>
+                </div>
+              </div>
+
+              <div id="qa-annot-section" class="qa-annot-section">
+                <div class="qa-annot-head">
+                  <span class="mode-group-label">캔버스 직접 표기 (2D 관절 · 부위 점 · 부위 박스)</span>
+                  <div class="segmented-group" role="group" aria-label="직접 표기 도구 선택">
+                    <button type="button" id="qa-annot-off" class="btn-seg is-active" aria-pressed="true">보기</button>
+                    <button type="button" id="qa-annot-joint" class="btn-seg" aria-pressed="false">관절 찍기</button>
+                    <button type="button" id="qa-annot-point" class="btn-seg" aria-pressed="false">부위 점</button>
+                    <button type="button" id="qa-annot-box" class="btn-seg" aria-pressed="false">부위 박스</button>
                   </div>
                 </div>
-                <input
-                  type="text"
-                  id="qa-human-note"
-                  class="qa-human-note"
-                  aria-label="사람 육안 메모"
-                  placeholder="눈으로 봤을 때 어긋난 부분 메모 (선택 · 예: 오른팔 소켓이 허공에 찍혀 있음)"
-                />
-                <div id="qa-fix-box" class="qa-fix-box" hidden>
-                  <div class="copy-bar">
-                    <button type="button" id="qa-copy-fix-btn" class="btn btn-primary btn-sm">AI 불일치 수정 지시문 복사</button>
-                    <span id="qa-fix-fb" class="copy-feedback" role="status" aria-live="polite"></span>
+
+                <div id="qa-joint-picker" class="qa-annot-subpanel" hidden>
+                  <div class="qa-annot-quick-row">
+                    <button type="button" id="qa-joint-template-btn" class="btn btn-secondary btn-sm">표준 관절 14개 자동 배치</button>
+                    <span class="proc-hint qa-annot-inline-hint">배치 후 캔버스에서 관절 점을 드래그해 원하는 위치로 옮겨 보세요.</span>
                   </div>
-                  <textarea id="qa-fix-output" class="prompt-output qa-fix-output" readonly rows="6" aria-label="AI 불일치 수정 지시문"></textarea>
+                  <div class="action-buttons qa-joint-chips" role="group" aria-label="관절 부위 선택">
+                    <button type="button" id="qa-joint-head" class="btn btn-chip is-active" aria-pressed="true">머리</button>
+                    <button type="button" id="qa-joint-neck" class="btn btn-chip" aria-pressed="false">목</button>
+                    <button type="button" id="qa-joint-chest" class="btn btn-chip" aria-pressed="false">상체</button>
+                    <button type="button" id="qa-joint-hips" class="btn btn-chip" aria-pressed="false">골반</button>
+                    <button type="button" id="qa-joint-r_shoulder" class="btn btn-chip" aria-pressed="false">오른어깨</button>
+                    <button type="button" id="qa-joint-r_elbow" class="btn btn-chip" aria-pressed="false">오른팔꿈치</button>
+                    <button type="button" id="qa-joint-r_wrist" class="btn btn-chip" aria-pressed="false">오른손목</button>
+                    <button type="button" id="qa-joint-l_shoulder" class="btn btn-chip" aria-pressed="false">왼어깨</button>
+                    <button type="button" id="qa-joint-l_elbow" class="btn btn-chip" aria-pressed="false">왼팔꿈치</button>
+                    <button type="button" id="qa-joint-l_wrist" class="btn btn-chip" aria-pressed="false">왼손목</button>
+                    <button type="button" id="qa-joint-r_knee" class="btn btn-chip" aria-pressed="false">오른무릎</button>
+                    <button type="button" id="qa-joint-r_ankle" class="btn btn-chip" aria-pressed="false">오른발목</button>
+                    <button type="button" id="qa-joint-l_knee" class="btn btn-chip" aria-pressed="false">왼무릎</button>
+                    <button type="button" id="qa-joint-l_ankle" class="btn btn-chip" aria-pressed="false">왼발목</button>
+                  </div>
                 </div>
+
+                <div id="qa-part-picker" class="qa-annot-subpanel" hidden>
+                  <div class="action-buttons qa-part-chips" role="group" aria-label="부위 이름 선택">
+                    <button type="button" id="qa-part-head" class="btn btn-chip" aria-pressed="false">머리(head)</button>
+                    <button type="button" id="qa-part-face" class="btn btn-chip" aria-pressed="false">얼굴(face)</button>
+                    <button type="button" id="qa-part-rarm" class="btn btn-chip is-active" aria-pressed="true">오른팔(rarm)</button>
+                    <button type="button" id="qa-part-larm" class="btn btn-chip" aria-pressed="false">왼팔(larm)</button>
+                    <button type="button" id="qa-part-core" class="btn btn-chip" aria-pressed="false">등·코어(core)</button>
+                    <button type="button" id="qa-part-legs" class="btn btn-chip" aria-pressed="false">다리(legs)</button>
+                    <button type="button" id="qa-part-foot" class="btn btn-chip" aria-pressed="false">발바닥(foot)</button>
+                    <button type="button" id="qa-part-equip" class="btn btn-chip" aria-pressed="false">장비·무기(equip)</button>
+                  </div>
+                  <input
+                    type="text"
+                    id="qa-part-custom"
+                    class="qa-human-note qa-part-custom"
+                    aria-label="직접 표기할 부위 이름"
+                    placeholder="직접 부위명 입력 (비워 두면 위 버튼 이름 사용 · 예: 바이저, 방패, 수정 영역)"
+                  />
+                </div>
+
+                <ul id="qa-annot-list" class="qa-annot-list" hidden></ul>
+
+                <div class="qa-annot-actions">
+                  <button type="button" id="qa-annot-save-img" class="btn btn-secondary btn-sm" hidden>표기 이미지 PNG 저장</button>
+                  <button type="button" id="qa-annot-clear" class="btn btn-ghost btn-sm" hidden>표기 모두 지우기</button>
+                  <span id="qa-annot-fb" class="copy-feedback" role="status" aria-live="polite"></span>
+                </div>
+              </div>
+
+              <input
+                type="text"
+                id="qa-human-note"
+                class="qa-human-note"
+                aria-label="사람 육안 메모"
+                placeholder="눈으로 봤을 때 어긋난 부분 메모 (선택 · 예: 오른팔 소켓이 허공에 찍혀 있음)"
+              />
+              <div id="qa-fix-box" class="qa-fix-box" hidden>
+                <div class="copy-bar">
+                  <button type="button" id="qa-copy-fix-btn" class="btn btn-primary btn-sm">AI 불일치 수정 지시문 복사</button>
+                  <span id="qa-fix-fb" class="copy-feedback" role="status" aria-live="polite"></span>
+                </div>
+                <textarea id="qa-fix-output" class="prompt-output qa-fix-output" readonly rows="6" aria-label="AI 불일치 수정 지시문"></textarea>
               </div>
             </div>
           </div>
@@ -870,20 +935,20 @@
     </section>
   </div>
 
-  <script src="src/color-metrics.js?v=0.6.2"></script>
-  <script src="src/analysis-cache.js?v=0.6.2"></script>
-  <script src="src/image-inspector.js?v=0.6.2"></script>
-  <script src="src/state.js?v=0.6.2"></script>
-  <script src="src/parser.js?v=0.6.2"></script>
-  <script src="src/rules.js?v=0.6.2"></script>
-  <script src="src/assembler.js?v=0.6.2"></script>
-  <script src="src/storage.js?v=0.6.2"></script>
-  <script src="src/asset-processor.js?v=0.6.2"></script>
-  <script src="src/asset-quality.js?v=0.6.2"></script>
-  <script src="src/model3d-inspector.js?v=0.6.2"></script>
-  <script src="src/asset-handoff.js?v=0.6.2"></script>
-  <script src="src/app.js?v=0.6.2"></script>
-  <script src="src/processor-ui.js?v=0.6.2"></script>
-  <script src="src/diagnostics-ui.js?v=0.6.2"></script>
+  <script src="src/color-metrics.js?v=0.6.3"></script>
+  <script src="src/analysis-cache.js?v=0.6.3"></script>
+  <script src="src/image-inspector.js?v=0.6.3"></script>
+  <script src="src/state.js?v=0.6.3"></script>
+  <script src="src/parser.js?v=0.6.3"></script>
+  <script src="src/rules.js?v=0.6.3"></script>
+  <script src="src/assembler.js?v=0.6.3"></script>
+  <script src="src/storage.js?v=0.6.3"></script>
+  <script src="src/asset-processor.js?v=0.6.3"></script>
+  <script src="src/asset-quality.js?v=0.6.3"></script>
+  <script src="src/model3d-inspector.js?v=0.6.3"></script>
+  <script src="src/asset-handoff.js?v=0.6.3"></script>
+  <script src="src/app.js?v=0.6.3"></script>
+  <script src="src/processor-ui.js?v=0.6.3"></script>
+  <script src="src/diagnostics-ui.js?v=0.6.3"></script>
 </body>
 </html>

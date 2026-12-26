@@ -846,6 +846,98 @@ def main():
 
             # 2) AI metric paste & comparison + overlay + human mismatch fix prompt
             page.click("#qa-tab-compare")
+
+            # 2a) v0.6.3 Interactive human visual annotation (BEFORE pasting any AI JSON!)
+            human_box_before_ai = page.is_visible("#qa-human-box")
+            page.click("#qa-annot-joint")
+            page.click("#qa-joint-template-btn")
+            page.wait_for_timeout(120)
+            after_tmpl = page.evaluate("() => window.CPT.diagnostics.getHumanAnnotations()")
+            # Drag the 'head' joint slightly right/down on #diag-2d-canvas
+            head_before = next(a for a in after_tmpl if a["kind"] == "joint" and a["jointId"] == "head")
+            canvas_box = page.locator("#diag-2d-canvas").bounding_box()
+            hx = canvas_box["x"] + (head_before["nx"] * (canvas_box["width"] - 32) + 16)
+            hy = canvas_box["y"] + (head_before["ny"] * (canvas_box["height"] - 32) + 16)
+            page.mouse.move(hx, hy)
+            page.mouse.down()
+            page.mouse.move(hx + 24, hy + 18, steps=4)
+            page.mouse.up()
+            page.wait_for_timeout(100)
+            after_drag = page.evaluate("() => window.CPT.diagnostics.getHumanAnnotations()")
+            head_after = next(a for a in after_drag if a["kind"] == "joint" and a["jointId"] == "head")
+
+            # Pin a body part point ('머리(head)')
+            page.click("#qa-annot-point")
+            page.click("#qa-part-head")
+            page.mouse.click(canvas_box["x"] + canvas_box["width"] * 0.5, canvas_box["y"] + canvas_box["height"] * 0.25)
+
+            # Draw a custom-labeled box ('왼팔 커터')
+            page.click("#qa-annot-box")
+            page.fill("#qa-part-custom", "왼팔 커터")
+            page.mouse.move(canvas_box["x"] + canvas_box["width"] * 0.58, canvas_box["y"] + canvas_box["height"] * 0.38)
+            page.mouse.down()
+            page.mouse.move(canvas_box["x"] + canvas_box["width"] * 0.84, canvas_box["y"] + canvas_box["height"] * 0.66, steps=5)
+            page.mouse.up()
+            page.wait_for_timeout(120)
+
+            all_annots = page.evaluate("() => window.CPT.diagnostics.getHumanAnnotations()")
+            standalone_prompt = page.input_value("#qa-fix-output")
+            annot_png = page.evaluate(
+                """async () => {
+                    const blob = await window.CPT.diagnostics.exportAnnotatedPngBlob();
+                    const buf = new Uint8Array(await blob.arrayBuffer());
+                    const view = new DataView(buf.buffer);
+                    return { isPng: buf[0]===137 && buf[1]===80, w: view.getUint32(16, false), h: view.getUint32(20, false) };
+                }"""
+            )
+
+            # Capture desktop & mobile screenshots of the 14 joints + part point + custom box!
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(150)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v063_annot_desktop_1280.png"), full_page=True)
+                page.set_viewport_size({"width": 375, "height": 812})
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(150)
+                annot_ov = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                page.screenshot(path=str(SCREENSHOT_DIR / "v063_annot_mobile_375.png"), full_page=True)
+                record(
+                    "E2E-27f3a v0.6.3 Mobile annotation viewport (375px) has zero horizontal overflow",
+                    annot_ov <= 1,
+                    f"overflow={annot_ov}px",
+                )
+                page.set_viewport_size({"width": 1280, "height": 900})
+
+            joint_count = sum(1 for a in all_annots if a["kind"] == "joint")
+            point_count = sum(1 for a in all_annots if a["kind"] == "point")
+            box_count = sum(1 for a in all_annots if a["kind"] == "box")
+            record(
+                "E2E-27f3b v0.6.3 Human annotation places/drags 14 joints, pins part, draws box, exports PNG without AI JSON",
+                human_box_before_ai is True
+                and joint_count == 14
+                and (head_after["x"] != head_before["x"] or head_after["y"] != head_before["y"])
+                and point_count == 1
+                and box_count == 1
+                and ("사람이 직접 표시한 관절 위치" in standalone_prompt)
+                and ("[점] 머리(head)" in standalone_prompt)
+                and ("[박스] 왼팔 커터" in standalone_prompt)
+                and annot_png["isPng"] is True
+                and annot_png["w"] == 460
+                and annot_png["h"] == 460,
+                f"j={joint_count}, p={point_count}, b={box_count}, head={head_before['x']}->{head_after['x']}, png={annot_png}",
+            )
+
+            # Test delete 1 & clear all before existing v0.5 AI compare check
+            page.locator("#qa-annot-list .qa-annot-del").first.click()
+            after_del_len = page.evaluate("() => window.CPT.diagnostics.getHumanAnnotations().length")
+            page.click("#qa-annot-clear")
+            after_clear_len = page.evaluate("() => window.CPT.diagnostics.getHumanAnnotations().length")
+            page.fill("#qa-part-custom", "")
+            page.click("#qa-annot-off")
+            assert after_del_len == 15 and after_clear_len == 0, f"del={after_del_len}, clear={after_clear_len}"
+
             page.click("#qa-ai-sample-btn")
             cmp_sample = page.evaluate("() => window.CPT.diagnostics.getAiComparison()")
             bad_ai_json = json.dumps({

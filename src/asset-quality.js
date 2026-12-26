@@ -1156,12 +1156,133 @@
     return JSON.stringify(sample, null, 2);
   }
 
-  function buildDiscrepancyFixPrompt(comparison, humanVerdict, humanNote, assetFilename) {
+  var HUMAN_PART_PRESETS = [
+    { id: "head", label: "머리(head)" },
+    { id: "face", label: "얼굴(face)" },
+    { id: "rarm", label: "오른팔(rarm)" },
+    { id: "larm", label: "왼팔(larm)" },
+    { id: "core", label: "등·코어(core)" },
+    { id: "legs", label: "다리(legs)" },
+    { id: "foot", label: "발바닥(foot)" },
+    { id: "equip", label: "장비·무기(equip)" }
+  ];
+
+  // 14 anatomical joints (viewer-left = character right for front-facing A-pose)
+  var HUMAN_JOINT_PRESETS = [
+    { id: "head", label: "머리", rx: 0.5, ry: 0.12 },
+    { id: "neck", label: "목", rx: 0.5, ry: 0.23 },
+    { id: "chest", label: "상체", rx: 0.5, ry: 0.36 },
+    { id: "hips", label: "골반", rx: 0.5, ry: 0.54 },
+    { id: "r_shoulder", label: "오른어깨", rx: 0.36, ry: 0.29 },
+    { id: "r_elbow", label: "오른팔꿈치", rx: 0.24, ry: 0.44 },
+    { id: "r_wrist", label: "오른손목", rx: 0.16, ry: 0.56 },
+    { id: "l_shoulder", label: "왼어깨", rx: 0.64, ry: 0.29 },
+    { id: "l_elbow", label: "왼팔꿈치", rx: 0.76, ry: 0.44 },
+    { id: "l_wrist", label: "왼손목", rx: 0.84, ry: 0.56 },
+    { id: "r_knee", label: "오른무릎", rx: 0.42, ry: 0.74 },
+    { id: "r_ankle", label: "오른발목", rx: 0.41, ry: 0.94 },
+    { id: "l_knee", label: "왼무릎", rx: 0.58, ry: 0.74 },
+    { id: "l_ankle", label: "왼발목", rx: 0.59, ry: 0.94 }
+  ];
+
+  var HUMAN_JOINT_LINKS = [
+    ["hips", "chest"],
+    ["chest", "neck"],
+    ["neck", "head"],
+    ["chest", "l_shoulder"],
+    ["l_shoulder", "l_elbow"],
+    ["l_elbow", "l_wrist"],
+    ["chest", "r_shoulder"],
+    ["r_shoulder", "r_elbow"],
+    ["r_elbow", "r_wrist"],
+    ["hips", "l_knee"],
+    ["l_knee", "l_ankle"],
+    ["hips", "r_knee"],
+    ["r_knee", "r_ankle"]
+  ];
+
+  function mapStagePointToAsset(stageX, stageY, stageRect, assetW, assetH) {
+    var sr = stageRect || {};
+    var aw = Number(assetW) || 0;
+    var ah = Number(assetH) || 0;
+    if (!sr.drawW || !sr.drawH || sr.drawW <= 0 || sr.drawH <= 0 || aw <= 0 || ah <= 0) {
+      return null;
+    }
+    var nx = (Number(stageX) - Number(sr.dx || 0)) / sr.drawW;
+    var ny = (Number(stageY) - Number(sr.dy || 0)) / sr.drawH;
+    nx = Math.max(0, Math.min(1, nx));
+    ny = Math.max(0, Math.min(1, ny));
+    return {
+      x: roundNum(nx * aw, 1),
+      y: roundNum(ny * ah, 1),
+      nx: roundNum(nx, 3),
+      ny: roundNum(ny, 3)
+    };
+  }
+
+  function mapStageBoxToAsset(x1, y1, x2, y2, stageRect, assetW, assetH) {
+    var p1 = mapStagePointToAsset(x1, y1, stageRect, assetW, assetH);
+    var p2 = mapStagePointToAsset(x2, y2, stageRect, assetW, assetH);
+    if (!p1 || !p2) return null;
+    var aw = Number(assetW) || 1;
+    var ah = Number(assetH) || 1;
+    var minX = roundNum(Math.min(p1.x, p2.x), 1);
+    var minY = roundNum(Math.min(p1.y, p2.y), 1);
+    var maxX = roundNum(Math.max(p1.x, p2.x), 1);
+    var maxY = roundNum(Math.max(p1.y, p2.y), 1);
+    var w = roundNum(maxX - minX, 1);
+    var h = roundNum(maxY - minY, 1);
+    if (w < 2 || h < 2) return null;
+    return {
+      x: minX,
+      y: minY,
+      w: w,
+      h: h,
+      nx: roundNum(minX / aw, 3),
+      ny: roundNum(minY / ah, 3),
+      nw: roundNum(w / aw, 3),
+      nh: roundNum(h / ah, 3)
+    };
+  }
+
+  function buildStandardJointTemplate(bbox, assetW, assetH) {
+    var aw = Math.max(1, Number(assetW) || 128);
+    var ah = Math.max(1, Number(assetH) || 128);
+    var hasBox = bbox && !bbox.empty && bbox.w > 0 && bbox.h > 0;
+    var bx = hasBox ? bbox.minX : aw * 0.2;
+    var by = hasBox ? bbox.minY : ah * 0.08;
+    var bw = hasBox ? bbox.w : aw * 0.6;
+    var bh = hasBox ? bbox.h : ah * 0.84;
+    var out = [];
+    for (var i = 0; i < HUMAN_JOINT_PRESETS.length; i++) {
+      var jp = HUMAN_JOINT_PRESETS[i];
+      var px = roundNum(Math.max(0, Math.min(aw, bx + bw * jp.rx)), 1);
+      var py = roundNum(Math.max(0, Math.min(ah, by + bh * jp.ry)), 1);
+      out.push({
+        kind: "joint",
+        jointId: jp.id,
+        label: jp.label,
+        x: px,
+        y: py,
+        nx: roundNum(px / aw, 3),
+        ny: roundNum(py / ah, 3)
+      });
+    }
+    return out;
+  }
+
+  function buildDiscrepancyFixPrompt(comparison, humanVerdict, humanNote, assetFilename, humanAnnotations, assetDims) {
     var safeFile = sanitizeText(assetFilename || "asset.png") || "asset.png";
     var safeNote = sanitizeText(humanNote || "");
     var items = (comparison && Array.isArray(comparison.items) ? comparison.items : []).filter(function (it) {
       return it.status === "mismatch" || it.status === "close";
     });
+    var list = Array.isArray(humanAnnotations) ? humanAnnotations : [];
+    var joints = list.filter(function (a) { return a && a.kind === "joint"; });
+    var points = list.filter(function (a) { return a && a.kind === "point"; });
+    var boxes = list.filter(function (a) { return a && a.kind === "box"; });
+    var hasAiCmp = Boolean(comparison && Array.isArray(comparison.items) && comparison.items.length > 0);
+    var isStandalone = !hasAiCmp && (joints.length > 0 || points.length > 0 || boxes.length > 0 || Boolean(safeNote));
 
     var verdictText = humanVerdict === "pass"
       ? "일치함 (참고 기록)"
@@ -1169,14 +1290,18 @@
         ? "어긋남 · 수정 필요"
         : items.some(function (it) { return it.status === "mismatch"; })
           ? "자동 대조 불일치 감지"
-          : "미세 차이 보정 권장";
+          : items.length > 0
+            ? "미세 차이 보정 권장"
+            : "사람 직접 표기 전달";
 
     var lines = [
-      "[AI 수치 판단 vs 실제 픽셀 대조 수정 요청]",
-      "- 대상 파일: " + safeFile,
-      "- 검수 판정: " + verdictText,
-      ""
+      isStandalone ? "[사람 부위·관절 표기 전달 요청]" : "[AI 수치 판단 vs 실제 픽셀 대조 수정 요청]",
+      "- 대상 파일: " + safeFile
     ];
+    if (assetDims && assetDims.width > 0 && assetDims.height > 0) {
+      lines.push("- 이미지 해상도: " + assetDims.width + "×" + assetDims.height + "px");
+    }
+    lines.push("- 검수 판정: " + verdictText, "");
 
     if (items.length > 0) {
       lines.push("[보정이 필요한 항목]");
@@ -1187,18 +1312,90 @@
       lines.push("");
     }
 
+    if (joints.length > 0) {
+      lines.push("[사람이 직접 표시한 관절 위치]");
+      for (var ji = 0; ji < joints.length; ji++) {
+        var j = joints[ji];
+        var jLabel = sanitizeText(j.label || j.jointId || "관절");
+        lines.push("- " + jLabel + "(" + sanitizeText(j.jointId || "joint") + "): 픽셀 (" + j.x + ", " + j.y + ")px / 정규화 (" + j.nx + ", " + j.ny + ")");
+      }
+      lines.push("");
+    }
+
+    if (points.length > 0 || boxes.length > 0) {
+      lines.push("[사람이 직접 찍은 부위·영역 표기]");
+      for (var pi = 0; pi < points.length; pi++) {
+        var pt = points[pi];
+        var pLabel = sanitizeText(pt.label || "부위");
+        lines.push("- [점] " + pLabel + ": 픽셀 (" + pt.x + ", " + pt.y + ")px / 정규화 (" + pt.nx + ", " + pt.ny + ")");
+      }
+      for (var bi = 0; bi < boxes.length; bi++) {
+        var bx = boxes[bi];
+        var bLabel = sanitizeText(bx.label || "영역");
+        lines.push("- [박스] " + bLabel + ": 픽셀 x=" + bx.x + ", y=" + bx.y + ", " + bx.w + "×" + bx.h + "px / 정규화 (" + bx.nx + ", " + bx.ny + ", " + bx.nw + "×" + bx.nh + ")");
+      }
+      lines.push("");
+    }
+
+    if (joints.length > 0 || points.length > 0 || boxes.length > 0) {
+      var placedJointIds = {};
+      var jsonJoints = {};
+      for (var jj = 0; jj < joints.length; jj++) {
+        var jItem = joints[jj];
+        var jid = sanitizeText(jItem.jointId || ("joint_" + (jj + 1)));
+        placedJointIds[jid] = true;
+        jsonJoints[jid] = {
+          label: sanitizeText(jItem.label || jid),
+          px: [jItem.x, jItem.y],
+          norm: [jItem.nx, jItem.ny]
+        };
+      }
+      var activeLinks = HUMAN_JOINT_LINKS.filter(function (pair) {
+        return Boolean(placedJointIds[pair[0]] && placedJointIds[pair[1]]);
+      });
+      var payloadObj = {};
+      if (joints.length > 0) {
+        payloadObj.joints = jsonJoints;
+        if (activeLinks.length > 0) payloadObj.jointLinks = activeLinks;
+      }
+      if (points.length > 0) {
+        payloadObj.points = points.map(function (pt) {
+          return { label: sanitizeText(pt.label || "부위"), px: [pt.x, pt.y], norm: [pt.nx, pt.ny] };
+        });
+      }
+      if (boxes.length > 0) {
+        payloadObj.boxes = boxes.map(function (bx) {
+          return { label: sanitizeText(bx.label || "영역"), px: [bx.x, bx.y, bx.w, bx.h], norm: [bx.nx, bx.ny, bx.nw, bx.nh] };
+        });
+      }
+      lines.push("[사람 표기 좌표 JSON]");
+      lines.push("```json");
+      lines.push(JSON.stringify(payloadObj));
+      lines.push("```");
+      lines.push("");
+    }
+
     if (safeNote) {
       lines.push("[사람 육안 메모]");
       lines.push(safeNote);
       lines.push("");
     }
 
-    lines.push(
-      "[수정 지시]",
-      "1. 위 불일치·미세 차이 항목을 실제 픽셀 측정값에 맞춰 좌표·피벗·영역·설정값을 다시 보정해 줘.",
-      "2. 추정치로 덮어쓰지 말고 실제 이미지 픽셀 기준으로 계산한 새 JSON 수치를 함께 알려 줘.",
-      "3. 적용 후 전후 스크린샷을 비교해 눈으로 확인한 뒤 결과를 보고해 줘."
-    );
+    if (isStandalone) {
+      lines.push(
+        "[적용 지시]",
+        "1. 위 [사람 표기 좌표 JSON]에 표시된 관절·부위 점·영역 박스를 기준 좌표로 삼아 소켓·리깅·부분 수정 범위를 맞춰 줘.",
+        "2. 표기와 다른 위치로 임의 이동하지 말고, 변경이 필요하면 사유와 함께 새 좌표를 먼저 알려 줘.",
+        "3. 적용 후 전후 스크린샷을 비교해 눈으로 확인한 뒤 결과를 보고해 줘."
+      );
+    } else {
+      lines.push(
+        "[수정 지시]",
+        "1. 위 불일치·미세 차이 항목과 사람 표기 좌표를 기준으로 좌표·관절·피벗·영역·설정값을 다시 보정해 줘.",
+        "2. 추정치로 덮어쓰지 말고 실제 이미지 픽셀 기준으로 계산한 새 JSON 수치를 함께 알려 줘.",
+        "3. 적용 후 전후 스크린샷을 비교해 눈으로 확인한 뒤 결과를 보고해 줘."
+      );
+    }
 
     return lines.join("\n");
   }
@@ -1533,6 +1730,9 @@
 
   return {
     AI_METRICS_REQUEST_PROMPT: AI_METRICS_REQUEST_PROMPT,
+    HUMAN_PART_PRESETS: HUMAN_PART_PRESETS,
+    HUMAN_JOINT_PRESETS: HUMAN_JOINT_PRESETS,
+    HUMAN_JOINT_LINKS: HUMAN_JOINT_LINKS,
     parseHexColor: parseHexColor,
     relativeLuminance: relativeLuminance,
     contrastRatioRgb: contrastRatioRgb,
@@ -1542,6 +1742,9 @@
     parseAiMetricsText: parseAiMetricsText,
     compareAiMetricsWithAsset: compareAiMetricsWithAsset,
     buildSampleAiMetricsJson: buildSampleAiMetricsJson,
+    mapStagePointToAsset: mapStagePointToAsset,
+    mapStageBoxToAsset: mapStageBoxToAsset,
+    buildStandardJointTemplate: buildStandardJointTemplate,
     buildDiscrepancyFixPrompt: buildDiscrepancyFixPrompt,
     suggestSheetGrid: suggestSheetGrid,
     detectSpriteSheetGrid: detectSpriteSheetGrid,

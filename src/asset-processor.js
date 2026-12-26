@@ -738,6 +738,135 @@
       }
     }
 
+    // 3. Human visual annotations (purple joints + bone links; cobalt-blue part pins & boxes)
+    var hAnnots = Array.isArray(ov.humanAnnotations) ? ov.humanAnnotations : [];
+    if (hAnnots.length > 0) {
+      var jointMap = {};
+      var joints = [];
+      var points = [];
+      var boxes = [];
+      for (var ha = 0; ha < hAnnots.length; ha++) {
+        var item = hAnnots[ha];
+        if (!item) continue;
+        if (item.kind === "joint") {
+          joints.push(item);
+          if (item.jointId) jointMap[item.jointId] = item;
+        } else if (item.kind === "box") {
+          boxes.push(item);
+        } else if (item.kind === "point") {
+          points.push(item);
+        }
+      }
+
+      // Boxes first so dots & labels remain readable on top
+      for (var bxIdx = 0; bxIdx < boxes.length; bxIdx++) {
+        var bItem = boxes[bxIdx];
+        var hbx = sx(bItem.x);
+        var hby = sy(bItem.y);
+        var hbw = Math.max(2, (bItem.w / aw) * drawW);
+        var hbh = Math.max(2, (bItem.h / ah) * drawH);
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(37, 99, 235, 0.14)";
+        ctx.fillRect(hbx, hby, hbw, hbh);
+        ctx.strokeStyle = "#2563eb";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(hbx + 0.5, hby + 0.5, Math.max(0, hbw - 1), Math.max(0, hbh - 1));
+        var corners = [[hbx, hby], [hbx + hbw, hby], [hbx, hby + hbh], [hbx + hbw, hby + hbh]];
+        for (var ci = 0; ci < corners.length; ci++) {
+          ctx.beginPath();
+          ctx.fillStyle = "#2563eb";
+          ctx.arc(corners[ci][0], corners[ci][1], 3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+        drawTagLabel(ctx, bItem.label || "영역", hbx, hby - 18, "rgba(37, 99, 235, 0.92)", "#ffffff", cw, ch);
+      }
+
+      // Joint bone links
+      var links = Array.isArray(ov.jointLinks) ? ov.jointLinks : [];
+      if (links.length > 0 && joints.length >= 2) {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = "rgba(124, 58, 237, 0.82)";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        for (var li = 0; li < links.length; li++) {
+          var jA = jointMap[links[li][0]];
+          var jB = jointMap[links[li][1]];
+          if (!jA || !jB) continue;
+          ctx.moveTo(sx(jA.x), sy(jA.y));
+          ctx.lineTo(sx(jB.x), sy(jB.y));
+        }
+        ctx.stroke();
+      }
+
+      // Joint dots (purple)
+      for (var ji = 0; ji < joints.length; ji++) {
+        var jObj = joints[ji];
+        var jx = sx(jObj.x);
+        var jy = sy(jObj.y);
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.fillStyle = "#7c3aed";
+        ctx.arc(jx, jy, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        var isRightSide = jObj.jointId && jObj.jointId.indexOf("r_") === 0;
+        var jLbl = jObj.label || jObj.jointId || "관절";
+        var jTagX = isRightSide ? jx - (jLbl.length * 10 + 18) : jx + 7;
+        drawTagLabel(ctx, jLbl, jTagX, jy - 8, "rgba(124, 58, 237, 0.9)", "#ffffff", cw, ch);
+      }
+
+      // Part pins (cobalt blue)
+      for (var pi = 0; pi < points.length; pi++) {
+        var pItem = points[pi];
+        var hpx = sx(pItem.x);
+        var hpy = sy(pItem.y);
+        ctx.setLineDash([]);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(hpx - 9, hpy); ctx.lineTo(hpx + 9, hpy);
+        ctx.moveTo(hpx, hpy - 9); ctx.lineTo(hpx, hpy + 9);
+        ctx.stroke();
+        ctx.strokeStyle = "#2563eb";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(hpx - 9, hpy); ctx.lineTo(hpx + 9, hpy);
+        ctx.moveTo(hpx, hpy - 9); ctx.lineTo(hpx, hpy + 9);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.fillStyle = "#2563eb";
+        ctx.arc(hpx, hpy, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        drawTagLabel(ctx, pItem.label || "부위", hpx + 8, hpy - 18, "rgba(37, 99, 235, 0.94)", "#ffffff", cw, ch);
+      }
+    }
+
+    // Live box drag preview
+    if (ov.draftBox && ov.draftBox.w > 0 && ov.draftBox.h > 0) {
+      var db = ov.draftBox;
+      var dbx = sx(db.x);
+      var dby = sy(db.y);
+      var dbw = Math.max(2, (db.w / aw) * drawW);
+      var dbh = Math.max(2, (db.h / ah) * drawH);
+      ctx.save();
+      ctx.fillStyle = "rgba(37, 99, 235, 0.2)";
+      ctx.fillRect(dbx, dby, dbw, dbh);
+      ctx.strokeStyle = "#2563eb";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(dbx + 0.5, dby + 0.5, Math.max(0, dbw - 1), Math.max(0, dbh - 1));
+      ctx.restore();
+      drawTagLabel(ctx, db.label || "박스 영역", dbx, dby - 18, "rgba(37, 99, 235, 0.92)", "#ffffff", cw, ch);
+    }
+
     ctx.restore();
   }
 

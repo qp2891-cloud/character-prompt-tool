@@ -1,5 +1,23 @@
 # 검증 기록 — 게임 캐릭터 프롬프트 도구
 
+## v0.6.3 2D 캔버스 직접 표기(관절 14개 · 부위 점 · 부위 박스) 검증 (2026-12-26)
+
+- 작업 브랜치: `feat/v0.6.3-human-visual-annotations` (기준: `fix/v0.6.2-multirow-sheet-preview` `9eb9360`, **`main` 병합·푸시 전 로컬 커밋 상태**)
+- 주요 구현:
+  - `src/asset-quality.js`: `HUMAN_PART_PRESETS`(8종), `HUMAN_JOINT_PRESETS`(14종 — 금지 외부 툴명 **0건**), `HUMAN_JOINT_LINKS`(13개 연결), `mapStagePointToAsset()`, `mapStageBoxToAsset()`, `buildStandardJointTemplate()` 신설 및 `buildDiscrepancyFixPrompt()` 확장(AI 수치 없는 단독 전달 모드 + AI 대조 결합 모드 + `[사람 표기 좌표 JSON]` + 경로 마스킹).
+  - `src/asset-processor.js`: 4색 비파괴 오버레이 렌더링 확장(초록=실측, 주황/빨강=AI, **보라=사람 관절+연결선**, **파랑=사람 부위 점/박스** + 드래그 박스 실시간 미리보기).
+  - `index.html` / `styles.css` / `src/diagnostics-ui.js`: `#qa-human-box`를 `#qa-compare-result` 밖으로 분리해 AI JSON 없이도 상시 사용 가능하게 개편, 4단 도구(`보기`/`관절 찍기`/`부위 점`/`부위 박스`), **`[표준 관절 14개 자동 배치]`**, 기존 관절·점 드래그 이동(동일 도구 `kind` 우선 히트테스트로 교차 오동작 방지), 개별 삭제·전체 지우기, **`[표기 이미지 PNG 저장]`**(`annotated_<파일명>.png`), 동적 복사 버튼 라벨(`표기 전달 지시문 복사` / `AI 불일치 수정 지시문 복사`), 캐시 버스팅 `?v=0.6.3`.
+  - 정직한 측정 경계: 2D 클릭으로 가짜 3D 깊이(`z`)를 추정하지 않도록 직접 표기 패널은 2D 에셋 전용으로 제한.
+- 검증 결과:
+  - 단위 테스트 (`node --test tests/run-unit-tests.mjs`): **59 PASS / 0 FAIL / 0 SKIP** *(기존 56건 회귀 + v0.6.3 좌표 매핑/클램프·14관절 템플릿·단독/결합 지시문/경로 마스킹 3건)*
+  - 브라우저 E2E (`python tests/test-browser-e2e.py`): **59 PASS / 0 FAIL / 0 SKIP** *(AI JSON 입력 전 `#qa-human-box` 표시, 14관절 자동 배치·드래그, 부위 점 `머리(head)` 핀, 커스텀 `왼팔 커터` 박스 드래그, `460×460` 표기 PNG Blob 내보내기, 개별 삭제/전체 지우기, 금지 외부 툴명 0건, 외부 요청 0건, 콘솔/페이지 오류 0건, 모바일 `375×812` 가로 넘침 `0px`)*
+  - 시각 점검: `v063_annot_desktop_1280.png`, `v063_annot_mobile_375.png` 직접 열람 점검 완료(모바일 `.qa-annot-list`/`.qa-annot-item` `min-width: 0`·`grid-template-columns: minmax(0, 1fr)` 보정 및 `부위 점` 도구 `kind` 필터 수정 후 재확인 완료).
+  - 개인정보·로컬 경로 감사 및 금지 외부 툴명 리터럴 감사(19개 파일): **0건**.
+- 미검증 항목 (`NOT_VERIFIED`):
+  - 실제 터치 모바일 기기에서의 핀치·드래그 조작감
+  - 실제 외부 AI가 `[사람 표기 좌표 JSON]` + `annotated_*.png`를 받아 소켓·관절을 보정한 결과 정확도
+  - Edge·Firefox·Safari 및 원격 배포 상태(`main` 병합·푸시 전)
+
 ## v0.6.2 다중 행(`5×8` 등) · 불투명 단색 배경 스프라이트 시트 점검 보강 검증 (2026-12-26)
 
 - 작업 브랜치: `fix/v0.6.2-multirow-sheet-preview` (기준: `main` `b30ebe4`, **`main` 병합·푸시 전 로컬 커밋 상태**)

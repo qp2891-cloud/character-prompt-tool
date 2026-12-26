@@ -1532,3 +1532,74 @@ test("v0.6.2 detectSpriteSheetGrid ignores single character with small floating 
   assert.equal(det.likelySheet, false);
   assert.equal(det.isOpaqueSolidBg, false);
 });
+
+// --- v0.6.3 Human Visual Annotation (Joints, Part Points, Region Boxes) Tests ---
+
+test("v0.6.3 mapStagePointToAsset and mapStageBoxToAsset map, clamp, and reject tiny clicks", () => {
+  const rect = { dx: 30, dy: 20, drawW: 400, drawH: 400 };
+  const pCenter = assetQuality.mapStagePointToAsset(230, 220, rect, 128, 128);
+  assert.deepEqual(pCenter, { x: 64, y: 64, nx: 0.5, ny: 0.5 });
+
+  // Outside fitted stage clamps cleanly to [0..assetW/H]
+  const pClamp = assetQuality.mapStagePointToAsset(-50, 999, rect, 128, 128);
+  assert.deepEqual(pClamp, { x: 0, y: 128, nx: 0, ny: 1 });
+
+  // Valid box
+  const box = assetQuality.mapStageBoxToAsset(130, 120, 330, 320, rect, 128, 128);
+  assert.deepEqual(box, { x: 32, y: 32, w: 64, h: 64, nx: 0.25, ny: 0.25, nw: 0.5, nh: 0.5 });
+
+  // Tiny accidental click (<2px) returns null
+  assert.equal(assetQuality.mapStageBoxToAsset(200, 200, 202, 201, rect, 128, 128), null);
+});
+
+test("v0.6.3 buildStandardJointTemplate creates 14 joints inside bbox with zero forbidden tool names", () => {
+  const tmpl = assetQuality.buildStandardJointTemplate(
+    { minX: 28, minY: 4, w: 70, h: 124, empty: false },
+    128,
+    128
+  );
+  assert.equal(tmpl.length, 14);
+  for (const j of tmpl) {
+    assert.equal(j.kind, "joint");
+    assert.ok(j.x >= 28 && j.x <= 98, `joint ${j.jointId} x out of bbox: ${j.x}`);
+    assert.ok(j.y >= 4 && j.y <= 128, `joint ${j.jointId} y out of bbox: ${j.y}`);
+    assert.doesNotMatch(j.jointId, FORBIDDEN_TOOL_RE);
+    assert.doesNotMatch(j.label, FORBIDDEN_TOOL_RE);
+  }
+  assert.equal(assetQuality.HUMAN_JOINT_LINKS.length, 13);
+});
+
+test("v0.6.3 buildDiscrepancyFixPrompt formats standalone & combined joints/points/boxes and sanitizes paths", () => {
+  const annots = [
+    { kind: "joint", jointId: "r_wrist", label: "오른손목", x: 32, y: 74, nx: 0.25, ny: 0.578 },
+    { kind: "joint", jointId: "r_elbow", label: "오른팔꿈치", x: 40, y: 58, nx: 0.313, ny: 0.453 },
+    { kind: "point", label: "머리(head)", x: 64, y: 18, nx: 0.5, ny: 0.141 },
+    { kind: "box", label: "방패 C:\\Users\\secret\\s.png", x: 10, y: 40, w: 30, h: 40, nx: 0.078, ny: 0.313, nw: 0.234, nh: 0.313 }
+  ];
+
+  // Standalone (no AI comparison)
+  const standalone = assetQuality.buildDiscrepancyFixPrompt(null, null, "", "hero.png", annots, { width: 128, height: 128 });
+  assert.match(standalone, /사람 부위·관절 표기 전달 요청/);
+  assert.match(standalone, /128×128px/);
+  assert.match(standalone, /사람이 직접 표시한 관절 위치/);
+  assert.match(standalone, /오른손목\(r_wrist\)/);
+  assert.match(standalone, /사람이 직접 찍은 부위·영역 표기/);
+  assert.match(standalone, /\[점\] 머리\(head\)/);
+  assert.match(standalone, /\[박스\] 방패/);
+  assert.match(standalone, /사람 표기 좌표 JSON/);
+  assert.match(standalone, /"jointLinks":\[\["r_elbow","r_wrist"\]\]/);
+  assert.doesNotMatch(standalone, /C:\\Users\\secret/);
+  assert.match(standalone, /로컬 경로 제외/);
+  assert.doesNotMatch(standalone, FORBIDDEN_TOOL_RE);
+
+  // Combined with AI comparison
+  const mockCmp = {
+    summary: { status: "mismatch", mismatchCount: 1, closeCount: 0 },
+    items: [{ label: "발바닥 기준선 Y", aiText: "50px", measuredText: "128px", status: "mismatch", deltaText: "차이 78px" }]
+  };
+  const combined = assetQuality.buildDiscrepancyFixPrompt(mockCmp, "mismatch", "손목 위치 수정", "hero.png", annots, { width: 128, height: 128 });
+  assert.match(combined, /AI 수치 판단 vs 실제 픽셀 대조 수정 요청/);
+  assert.match(combined, /발바닥 기준선 Y/);
+  assert.match(combined, /오른손목\(r_wrist\)/);
+  assert.match(combined, /손목 위치 수정/);
+});
