@@ -13,6 +13,18 @@
 
   var MAX_UNDO = 30;
   var ASSET_ROLES = ["original", "approved", "candidate", "defect"];
+  var ALLOWED_MODES = [
+    "auto",
+    "base_design",
+    "idle",
+    "walk",
+    "local_edit",
+    "game_diagnosis",
+    "method_advice",
+    "pose_3d_front",
+    "pose_3d_multiview",
+    "standalone_equip"
+  ];
 
   function deepClone(obj) {
     if (obj === null || typeof obj !== "object") return obj;
@@ -40,7 +52,8 @@
       candidateAssetIds: [],
       defectTargetAssetId: null,
       defectFrameSpec: null, // { type: "single" | "sheet", frameIndex: number | null, totalFrames: number | null }
-      activeMode: "auto", // auto | base_design | idle | walk | local_edit | game_diagnosis | method_advice
+      activeMode: "auto", // auto | base_design | idle | walk | local_edit | game_diagnosis | method_advice | pose_3d_front | pose_3d_multiview | standalone_equip
+      equipUsage: "3d", // "3d" | "2d"
       currentInputText: "",
       projectContext: {
         viewpoint: "",
@@ -260,11 +273,67 @@
     }
 
     function setMode(mode) {
-      var allowed = ["auto", "base_design", "idle", "walk", "local_edit", "game_diagnosis", "method_advice"];
-      if (allowed.indexOf(mode) === -1) return false;
+      if (ALLOWED_MODES.indexOf(mode) === -1) return false;
       pushUndo();
       state.activeMode = mode;
       state.clarificationChoice = null;
+      emit();
+      return true;
+    }
+
+    function setEquipUsage(usage) {
+      var normalized = usage === "2d" ? "2d" : "3d";
+      if (state.equipUsage === normalized) return false;
+      pushUndo();
+      state.equipUsage = normalized;
+      emit();
+      return true;
+    }
+
+    function hydrateSnapshot(saved) {
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) return false;
+      uploadSeq += 1;
+      sessionCounter += 1;
+      var fresh = createEmptySnapshot(sessionCounter);
+
+      fresh.activeMode = ALLOWED_MODES.indexOf(saved.activeMode) !== -1 ? saved.activeMode : "auto";
+      fresh.equipUsage = saved.equipUsage === "2d" ? "2d" : "3d";
+      fresh.currentInputText = typeof saved.currentInputText === "string" ? saved.currentInputText : "";
+      fresh.originalDescription = typeof saved.originalDescription === "string" ? saved.originalDescription : "";
+      if (saved.projectContext && typeof saved.projectContext === "object") {
+        fresh.projectContext.viewpoint = typeof saved.projectContext.viewpoint === "string" ? saved.projectContext.viewpoint : "";
+        fresh.projectContext.slotCount = typeof saved.projectContext.slotCount === "string" ? saved.projectContext.slotCount : "";
+        fresh.projectContext.equipmentNote = typeof saved.projectContext.equipmentNote === "string" ? saved.projectContext.equipmentNote : "";
+        fresh.projectContext.backgroundProvided = Boolean(saved.projectContext.backgroundProvided);
+        fresh.projectContext.notes = typeof saved.projectContext.notes === "string" ? saved.projectContext.notes : "";
+      }
+      fresh.lastTask = saved.lastTask && typeof saved.lastTask === "object" ? deepClone(saved.lastTask) : null;
+      fresh.defectFrameSpec = saved.defectFrameSpec && typeof saved.defectFrameSpec === "object" ? deepClone(saved.defectFrameSpec) : null;
+
+      if (saved.assets && typeof saved.assets === "object" && Array.isArray(saved.assetOrder)) {
+        var validAssets = {};
+        var validOrder = [];
+        for (var i = 0; i < saved.assetOrder.length; i++) {
+          var id = saved.assetOrder[i];
+          var rec = saved.assets[id];
+          if (!rec || typeof rec !== "object" || typeof rec.previewUrl !== "string" || !rec.previewUrl) continue;
+          validAssets[id] = deepClone(rec);
+          validOrder.push(id);
+        }
+        fresh.assets = validAssets;
+        fresh.assetOrder = validOrder;
+        fresh.nextAssetNum = Math.max(Number(saved.nextAssetNum) || 1, validOrder.length + 1);
+        fresh.originalAssetId = saved.originalAssetId && validAssets[saved.originalAssetId] ? saved.originalAssetId : null;
+        fresh.approvedAssetId = saved.approvedAssetId && validAssets[saved.approvedAssetId] ? saved.approvedAssetId : null;
+        fresh.defectTargetAssetId = saved.defectTargetAssetId && validAssets[saved.defectTargetAssetId] ? saved.defectTargetAssetId : null;
+        fresh.candidateAssetIds = Array.isArray(saved.candidateAssetIds)
+          ? saved.candidateAssetIds.filter(function (cid) { return Boolean(validAssets[cid]); })
+          : [];
+        fresh.clarificationChoice = saved.clarificationChoice && validAssets[saved.clarificationChoice] ? saved.clarificationChoice : null;
+      }
+
+      state = fresh;
+      undoStack = [];
       emit();
       return true;
     }
@@ -347,6 +416,8 @@
       removeAsset: removeAsset,
       setInputText: setInputText,
       setMode: setMode,
+      setEquipUsage: setEquipUsage,
+      hydrateSnapshot: hydrateSnapshot,
       setOriginalDescription: setOriginalDescription,
       updateProjectContext: updateProjectContext,
       setClarificationChoice: setClarificationChoice,

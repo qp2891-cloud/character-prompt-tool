@@ -9,6 +9,27 @@ const stateMod = require("../src/state.js");
 const parser = require("../src/parser.js");
 const rules = require("../src/rules.js");
 const assembler = require("../src/assembler.js");
+const storageMod = require("../src/storage.js");
+
+function makeMemoryStorage(throwOnLarge = false, maxBytes = 0) {
+  const data = new Map();
+  return {
+    get length() { return data.size; },
+    getItem(k) { return data.has(k) ? data.get(k) : null; },
+    setItem(k, v) {
+      const str = String(v);
+      if (throwOnLarge && str.length > maxBytes) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      data.set(k, str);
+    },
+    removeItem(k) { data.delete(k); },
+    clear() { data.clear(); },
+    keys() { return Array.from(data.keys()); }
+  };
+}
 
 function runPrompt(store, text, activeMode = "auto") {
   if (activeMode !== "auto") {
@@ -343,4 +364,150 @@ test("Local file paths are sanitized out of prompts and SHA-256 matches known ve
   const { assembled } = runPrompt(store, "C:\\Users\\test\\secret\\hero.png 하얀 로봇");
   assert.doesNotMatch(assembled.promptText, /C:\\Users\\test/);
   assert.match(assembled.promptText, /로컬 경로 제외/);
+});
+
+// --- v0.2 Feature Tests ---
+
+test("v0.2 3D front A-pose: text-only generates orthographic symmetric A-pose rules", () => {
+  const store = stateMod.createStore();
+  const { plan, assembled } = runPrompt(store, "은색 장갑의 소형 로봇", "pose_3d_front");
+  assert.equal(plan.intent, "pose_3d_front");
+  assert.equal(assembled.ready, true);
+  assert.equal(assembled.requiredAttachmentCount, 0);
+  assert.match(assembled.promptText, /TRELLIS\.2.*Meshy.*Mixamo/);
+  assert.match(assembled.promptText, /직교\(Orthographic\)/);
+  assert.match(assembled.promptText, /대칭 A-포즈/);
+  assert.match(assembled.promptText, /약 40°/);
+  assert.match(assembled.promptText, /손가락을 서로 분리/);
+  assert.match(assembled.promptText, /어깨너비/);
+  assert.match(assembled.promptText, /수평 바닥면/);
+  assert.match(assembled.promptText, /무기, 망토, 느슨한 끈/);
+  assert.match(assembled.promptText, /그림자 없는 단색/);
+  assert.match(assembled.promptText, /매트 3D 또는 셀셰이딩/);
+});
+
+test("v0.2 3D front A-pose: with reference image preserves appearance and asks to repose only", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const { plan, assembled } = runPrompt(store, "", "pose_3d_front");
+  assert.equal(plan.intent, "pose_3d_front");
+  assert.equal(assembled.requiredAttachmentCount, 1);
+  assert.match(assembled.promptText, /기존 외형, 얼굴, 비율, 색감, 문양과 마커는 그대로 유지/);
+  assert.match(assembled.promptText, /포즈와 배경만 3D 생성용/);
+  assert.match(assembled.promptText, /읽을 수 없다면.*멈춰/);
+});
+
+test("v0.2 3D multiview: missing front reference explicitly warns in unknowns", () => {
+  const store = stateMod.createStore();
+  const { plan, assembled } = runPrompt(store, "", "pose_3d_multiview");
+  assert.equal(plan.intent, "pose_3d_multiview");
+  assert.equal(plan.missingFrontReference, true);
+  assert.equal(assembled.ready, true);
+  assert.ok(plan.facts.unknowns.includes("정면 A-포즈 기준 그림 미첨부(첨부 권장)"));
+  assert.match(assembled.promptText, /정면 A-포즈 기준 그림을 함께 첨부한 뒤/);
+  assert.match(assembled.promptText, /100% 일치/);
+  assert.match(assembled.promptText, /측면\(Side\)/);
+  assert.match(assembled.promptText, /후면\(Back\)/);
+});
+
+test("v0.2 3D multiview: attached front reference clears missing warning", () => {
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset());
+  const { plan, assembled } = runPrompt(store, "", "pose_3d_multiview");
+  assert.equal(plan.intent, "pose_3d_multiview");
+  assert.equal(plan.missingFrontReference, false);
+  assert.equal(assembled.requiredAttachmentCount, 1);
+  assert.ok(!plan.facts.unknowns.includes("정면 A-포즈 기준 그림 미첨부(첨부 권장)"));
+  assert.match(assembled.promptText, /첨부한 정면 A-포즈 기준 그림을 먼저 확인/);
+});
+
+test("v0.2 standalone equip: reflects project slot/equipment context and toggles 3D .glb vs 2D overlay", () => {
+  const store = stateMod.createStore();
+  store.updateProjectContext({
+    slotCount: "6개 신체 슬롯",
+    equipmentNote: "오른팔 커터, 왼팔 문짝 방패"
+  });
+  const r3d = runPrompt(store, "오른팔 커터", "standalone_equip");
+  assert.equal(r3d.plan.intent, "standalone_equip");
+  assert.equal(r3d.plan.equipUsage, "3d");
+  assert.match(r3d.assembled.promptText, /캐릭터 몸체, 팔, 손, 얼굴을 절대 그리지 말고/);
+  assert.match(r3d.assembled.promptText, /그림자 없는 단색 배경/);
+  assert.match(r3d.assembled.promptText, /결합면, 손잡이, 스트랩/);
+  assert.match(r3d.assembled.promptText, /6개 신체 슬롯/);
+  assert.match(r3d.assembled.promptText, /오른팔 커터, 왼팔 문짝 방패/);
+  assert.match(r3d.assembled.promptText, /3D Image-to-3D \(\.glb\)/);
+
+  store.setEquipUsage("2d");
+  const r2d = runPrompt(store, "왼팔 문짝 방패", "standalone_equip");
+  assert.equal(r2d.plan.equipUsage, "2d");
+  assert.match(r2d.assembled.promptText, /2D 오버레이용/);
+  assert.doesNotMatch(r2d.assembled.promptText, /3D Image-to-3D \(\.glb\)/);
+});
+
+test("v0.2 storage: OFF by default, ON saves/restores, QuotaExceeded falls back to text-only, OFF/clear cleans keys", () => {
+  const mem = makeMemoryStorage();
+  assert.equal(storageMod.isEnabled(mem), false);
+
+  const store = stateMod.createStore();
+  store.addAsset(makeFakeAsset({ displayName: "tiny.png" }));
+  store.setInputText("오른팔 커터", false);
+  store.updateProjectContext({ slotCount: "6개 신체 슬롯", equipmentNote: "등 EV팩" });
+  store.setMode("standalone_equip");
+  store.setEquipUsage("2d");
+
+  // Save is no-op while disabled
+  const disabledSave = storageMod.saveSnapshot(store.getSnapshot(), mem);
+  assert.equal(disabledSave.saved, false);
+  assert.equal(mem.length, 0);
+
+  // Enable and save
+  storageMod.setEnabled(true, mem);
+  assert.equal(storageMod.isEnabled(mem), true);
+  const okSave = storageMod.saveSnapshot(store.getSnapshot(), mem);
+  assert.equal(okSave.saved, true);
+  assert.equal(okSave.imagesOmitted, false);
+
+  const loaded = storageMod.loadSnapshot(mem);
+  const restored = stateMod.createStore();
+  restored.hydrateSnapshot(loaded);
+  const snap = restored.getSnapshot();
+  assert.equal(snap.currentInputText, "오른팔 커터");
+  assert.equal(snap.activeMode, "standalone_equip");
+  assert.equal(snap.equipUsage, "2d");
+  assert.equal(snap.projectContext.slotCount, "6개 신체 슬롯");
+  assert.equal(snap.projectContext.equipmentNote, "등 EV팩");
+  assert.equal(snap.assetOrder.length, 1);
+
+  // QuotaExceededError fallback strips images and preserves text/settings
+  const tightMem = makeMemoryStorage(true, 600);
+  storageMod.setEnabled(true, tightMem);
+  const bigAsset = makeFakeAsset({
+    previewUrl: "data:image/png;base64," + "A".repeat(2000)
+  });
+  const sQuota = stateMod.createStore();
+  sQuota.addAsset(bigAsset);
+  sQuota.setInputText("문짝 방패", false);
+  sQuota.updateProjectContext({ equipmentNote: "왼팔 문짝 방패" });
+  const quotaRes = storageMod.saveSnapshot(sQuota.getSnapshot(), tightMem);
+  assert.equal(quotaRes.saved, true);
+  assert.equal(quotaRes.imagesOmitted, true);
+  assert.equal(quotaRes.reason, "QUOTA_EXCEEDED");
+  const qLoaded = storageMod.loadSnapshot(tightMem);
+  assert.equal(qLoaded.imagesOmittedDueToQuota, true);
+  assert.equal(qLoaded.currentInputText, "문짝 방패");
+  assert.equal(qLoaded.projectContext.equipmentNote, "왼팔 문짝 방패");
+  assert.equal(qLoaded.assetOrder.length, 0);
+
+  // Corrupted JSON clears cleanly without throwing
+  mem.setItem(storageMod.DRAFT_KEY, "{broken json");
+  assert.equal(storageMod.loadSnapshot(mem), null);
+  assert.equal(mem.getItem(storageMod.DRAFT_KEY), null);
+
+  // clearDraft keeps toggle enabled; disableAndClear removes both
+  storageMod.saveSnapshot(store.getSnapshot(), mem);
+  storageMod.clearDraft(mem);
+  assert.equal(mem.getItem(storageMod.DRAFT_KEY), null);
+  assert.equal(storageMod.isEnabled(mem), true);
+  storageMod.disableAndClear(mem);
+  assert.equal(mem.length, 0);
 });

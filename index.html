@@ -15,14 +15,21 @@
         <div class="brand-mark" aria-hidden="true"></div>
         <div>
           <h1 class="app-title">2D 캐릭터 프롬프트 도구</h1>
-          <p class="session-note">이 탭 안에서만 보관돼요 · 새로고침하면 사라져요 · 외부 전송 없음</p>
+          <p id="session-note" class="session-note">이 탭 안에서만 보관돼요 · 새로고침하면 사라져요 · 외부 전송 없음</p>
         </div>
       </div>
       <div class="header-actions">
+        <label class="storage-toggle" for="storage-toggle">
+          <input type="checkbox" id="storage-toggle" />
+          <span class="toggle-track" aria-hidden="true"></span>
+          <span class="toggle-label">이 브라우저에 임시 저장</span>
+        </label>
         <button type="button" id="undo-btn" class="btn btn-ghost" disabled>되돌리기</button>
         <button type="button" id="reset-btn" class="btn btn-ghost btn-danger-hover">새 캐릭터</button>
       </div>
     </header>
+
+    <div id="storage-status" class="inline-notice storage-status" role="status" aria-live="polite" hidden></div>
 
     <main class="workspace-grid">
       <section class="panel input-panel" aria-labelledby="input-heading">
@@ -78,6 +85,22 @@
           </div>
         </div>
 
+        <div class="preset-strip" aria-label="3D 및 단독 장비 프리셋">
+          <span class="preset-strip-label">3D · 장비 프리셋</span>
+          <div class="action-buttons">
+            <button type="button" id="act-3d-front" class="btn btn-chip" data-action="pose_3d_front">3D용 정면 A-포즈</button>
+            <button type="button" id="act-3d-multiview" class="btn btn-chip" data-action="pose_3d_multiview">멀티뷰 옆·뒷모습</button>
+            <button type="button" id="act-equip" class="btn btn-chip" data-action="standalone_equip">단독 장비 파츠</button>
+          </div>
+          <div id="equip-usage-bar" class="equip-usage-bar" role="group" aria-label="장비 파츠 용도 선택" hidden>
+            <span class="equip-usage-label">장비 용도</span>
+            <div class="segmented-group">
+              <button type="button" id="equip-usage-3d" class="btn-seg is-active" aria-pressed="true">3D 생성용 (.glb)</button>
+              <button type="button" id="equip-usage-2d" class="btn-seg" aria-pressed="false">2D 오버레이용</button>
+            </div>
+          </div>
+        </div>
+
         <details id="project-details" class="disclosure">
           <summary class="disclosure-summary">기존 프로젝트 정보 (선택)</summary>
           <div class="disclosure-body">
@@ -130,6 +153,10 @@
             <div id="clarification-options" class="clarification-options"></div>
           </div>
 
+          <div id="multiview-warn" class="inline-notice is-warn" role="status" aria-live="polite" hidden>
+            정면 A-포즈 기준 그림 미첨부(첨부 권장) — 정면 기준 그림을 함께 넣으면 비율·색감 일치가 훨씬 정확해져요.
+          </div>
+
           <div id="attachment-panel" class="attachment-panel" hidden>
             <div class="attachment-header">
               <strong id="attachment-heading">AI 대화에 함께 첨부할 그림</strong>
@@ -179,6 +206,7 @@
   <script src="src/parser.js"></script>
   <script src="src/rules.js"></script>
   <script src="src/assembler.js"></script>
+  <script src="src/storage.js"></script>
   <script src="src/app.js"></script>
 </body>
 </html>

@@ -2,12 +2,16 @@
   "use strict";
 
   var CPT = window.CPT;
-  if (!CPT || !CPT.state || !CPT.parser || !CPT.rules || !CPT.assembler || !CPT.imageInspector || !CPT.analysisCache) {
+  if (!CPT || !CPT.state || !CPT.parser || !CPT.rules || !CPT.assembler || !CPT.imageInspector || !CPT.analysisCache || !CPT.storage) {
     return;
   }
 
+  var SESSION_NOTE_OFF = "이 탭 안에서만 보관돼요 · 새로고침하면 사라져요 · 외부 전송 없음";
+  var SESSION_NOTE_ON = "이 브라우저에 임시 저장 중 · 외부 전송 없음";
+
   var store = CPT.state.createStore();
   var cache = CPT.analysisCache.createAnalysisCache({ maxEntries: 32 });
+  var isHydrating = false;
 
   var ROLE_LABELS = {
     original: "원본",
@@ -26,6 +30,9 @@
     applyBtn: document.getElementById("apply-btn"),
     undoBtn: document.getElementById("undo-btn"),
     resetBtn: document.getElementById("reset-btn"),
+    sessionNote: document.getElementById("session-note"),
+    storageToggle: document.getElementById("storage-toggle"),
+    storageStatus: document.getElementById("storage-status"),
     ctxViewpoint: document.getElementById("ctx-viewpoint"),
     ctxSlots: document.getElementById("ctx-slots"),
     ctxEquipment: document.getElementById("ctx-equipment"),
@@ -40,6 +47,7 @@
     clarificationBox: document.getElementById("clarification-box"),
     clarificationQuestion: document.getElementById("clarification-question"),
     clarificationOptions: document.getElementById("clarification-options"),
+    multiviewWarn: document.getElementById("multiview-warn"),
     attachmentPanel: document.getElementById("attachment-panel"),
     attachmentHeading: document.getElementById("attachment-heading"),
     attachmentList: document.getElementById("attachment-list"),
@@ -52,7 +60,13 @@
     actIdle: document.getElementById("act-idle"),
     actWalk: document.getElementById("act-walk"),
     actEdit: document.getElementById("act-edit"),
-    actDiag: document.getElementById("act-diag")
+    actDiag: document.getElementById("act-diag"),
+    act3dFront: document.getElementById("act-3d-front"),
+    act3dMultiview: document.getElementById("act-3d-multiview"),
+    actEquip: document.getElementById("act-equip"),
+    equipUsageBar: document.getElementById("equip-usage-bar"),
+    equipUsage3d: document.getElementById("equip-usage-3d"),
+    equipUsage2d: document.getElementById("equip-usage-2d")
   };
 
   var lastAssembled = null;
@@ -293,6 +307,35 @@
     });
   }
 
+  function updateStorageHeaderUI(enabled) {
+    if (el.storageToggle) {
+      el.storageToggle.checked = Boolean(enabled);
+    }
+    if (el.sessionNote) {
+      el.sessionNote.textContent = enabled ? SESSION_NOTE_ON : SESSION_NOTE_OFF;
+    }
+  }
+
+  function persistIfEnabled(snapshot) {
+    if (isHydrating || !CPT.storage.isEnabled()) return;
+    var res = CPT.storage.saveSnapshot(snapshot);
+    if (res.imagesOmitted) {
+      setNotice(
+        el.storageStatus,
+        "이미지는 용량이 커서 새로고침 후 다시 첨부해 주세요. (입력 글과 설정은 임시 저장했어요)",
+        "warn"
+      );
+    } else if (!res.saved && res.reason === "WRITE_FAILED") {
+      setNotice(
+        el.storageStatus,
+        "브라우저 저장 공간에 기록하지 못했어요. 현재 탭 작업은 계속 사용할 수 있어요.",
+        "warn"
+      );
+    } else {
+      setNotice(el.storageStatus, "", "");
+    }
+  }
+
   function renderScopeTags(plan) {
     clearChildren(el.resultScopeTags);
     if (!plan) return;
@@ -303,6 +346,12 @@
     else if (plan.intent === "local_edit") tags.push("부분 수정");
     else if (plan.intent === "game_diagnosis") tags.push("게임 원인 진단");
     else if (plan.intent === "method_advice") tags.push("제작 방법");
+    else if (plan.intent === "pose_3d_front") tags.push("3D 정면 A-포즈");
+    else if (plan.intent === "pose_3d_multiview") tags.push("멀티뷰 옆·뒷모습");
+    else if (plan.intent === "standalone_equip") {
+      tags.push("단독 장비 파츠");
+      tags.push(plan.equipUsage === "2d" ? "2D 오버레이용" : "3D .glb용");
+    }
 
     if (plan.frameIndex !== null) tags.push(plan.frameIndex + "번 프레임");
     if (plan.frameCount !== null) tags.push(plan.frameCount + "장");
@@ -333,15 +382,34 @@
       [el.actIdle, "idle"],
       [el.actWalk, "walk"],
       [el.actEdit, "local_edit"],
-      [el.actDiag, "game_diagnosis"]
+      [el.actDiag, "game_diagnosis"],
+      [el.act3dFront, "pose_3d_front"],
+      [el.act3dMultiview, "pose_3d_multiview"],
+      [el.actEquip, "standalone_equip"]
     ];
     map.forEach(function (pair) {
+      if (!pair[0]) return;
       if (pair[1] === activeIntent) {
         pair[0].classList.add("is-active");
       } else {
         pair[0].classList.remove("is-active");
       }
     });
+
+    if (el.equipUsageBar) {
+      var showEquipBar = activeIntent === "standalone_equip";
+      el.equipUsageBar.hidden = !showEquipBar;
+      var resolvedUsage = (plan && plan.equipUsage) || snapshot.equipUsage || "3d";
+      var is2d = resolvedUsage === "2d";
+      if (el.equipUsage3d) {
+        el.equipUsage3d.classList.toggle("is-active", !is2d);
+        el.equipUsage3d.setAttribute("aria-pressed", String(!is2d));
+      }
+      if (el.equipUsage2d) {
+        el.equipUsage2d.classList.toggle("is-active", is2d);
+        el.equipUsage2d.setAttribute("aria-pressed", String(is2d));
+      }
+    }
   }
 
   function renderProjectInputs(snapshot) {
@@ -373,7 +441,10 @@
       el.emptyResult.hidden = false;
       el.needsDesignBox.hidden = true;
       el.resultContent.hidden = true;
+      if (el.multiviewWarn) el.multiviewWarn.hidden = true;
       el.promptOutput.value = "";
+      updateContextActionButtons(snapshot, null);
+      persistIfEnabled(snapshot);
       return;
     }
 
@@ -394,7 +465,10 @@
       el.needsDesignBox.hidden = false;
       el.needsDesignText.textContent = assembled.summary;
       el.resultContent.hidden = true;
+      if (el.multiviewWarn) el.multiviewWarn.hidden = true;
       el.promptOutput.value = "";
+      updateContextActionButtons(snapshot, plan);
+      persistIfEnabled(snapshot);
       return;
     }
 
@@ -402,17 +476,22 @@
     el.resultContent.hidden = false;
     el.resultBadge.hidden = false;
     el.resultSummary.textContent = assembled.summary;
+    if (el.multiviewWarn) {
+      el.multiviewWarn.hidden = !(plan.intent === "pose_3d_multiview" && plan.missingFrontReference);
+    }
     renderScopeTags(plan);
     renderClarification(plan);
     renderAttachments(plan);
     renderFacts(plan.facts);
     el.promptOutput.value = assembled.promptText;
     updateContextActionButtons(snapshot, plan);
+    persistIfEnabled(snapshot);
   }
 
   function commitCurrentTask() {
     if (lastPlan && lastPlan.status === "READY" && lastPlan.taskSummary) {
       store.commitTask(lastPlan.taskSummary);
+      persistIfEnabled(store.getSnapshot());
     }
   }
 
@@ -633,12 +712,35 @@
 
     el.resetBtn.addEventListener("click", function () {
       cache.clear();
+      CPT.storage.clearDraft();
+      isHydrating = true;
       store.resetCharacter();
+      isHydrating = false;
       el.requestInput.value = "";
       el.promptDetails.open = false;
       setNotice(el.uploadStatus, "", "");
+      setNotice(el.storageStatus, "", "");
       setCopyFeedback("", "");
     });
+
+    if (el.storageToggle) {
+      el.storageToggle.addEventListener("change", function () {
+        var nextEnabled = Boolean(el.storageToggle.checked);
+        var res = CPT.storage.setEnabled(nextEnabled);
+        if (!nextEnabled) {
+          updateStorageHeaderUI(false);
+          setNotice(el.storageStatus, "", "");
+          return;
+        }
+        if (!res.ok) {
+          updateStorageHeaderUI(false);
+          setNotice(el.storageStatus, "이 브라우저에서는 임시 저장을 사용할 수 없어요.", "warn");
+          return;
+        }
+        updateStorageHeaderUI(true);
+        persistIfEnabled(store.getSnapshot());
+      });
+    }
 
     el.actApprove.addEventListener("click", function () {
       setCopyFeedback("", "");
@@ -652,8 +754,12 @@
       [el.actIdle, "idle"],
       [el.actWalk, "walk"],
       [el.actEdit, "local_edit"],
-      [el.actDiag, "game_diagnosis"]
+      [el.actDiag, "game_diagnosis"],
+      [el.act3dFront, "pose_3d_front"],
+      [el.act3dMultiview, "pose_3d_multiview"],
+      [el.actEquip, "standalone_equip"]
     ].forEach(function (pair) {
+      if (!pair[0]) return;
       pair[0].addEventListener("click", function () {
         setCopyFeedback("", "");
         var targetMode = pair[1];
@@ -671,7 +777,7 @@
         if (el.requestInput.value.trim() && parsedNow.intent !== targetMode && !parsedNow.isCharacterDescriptionCandidate) {
           store.setInputText("", true);
           el.requestInput.value = "";
-        } else if (parsedNow.isCharacterDescriptionCandidate && targetMode !== "base_design") {
+        } else if (parsedNow.isCharacterDescriptionCandidate && targetMode !== "base_design" && targetMode !== "pose_3d_front" && targetMode !== "standalone_equip") {
           store.setOriginalDescription(parsedNow.rawText);
           store.setInputText("", true);
           el.requestInput.value = "";
@@ -679,6 +785,19 @@
         store.setMode(targetMode);
       });
     });
+
+    if (el.equipUsage3d) {
+      el.equipUsage3d.addEventListener("click", function () {
+        setCopyFeedback("", "");
+        store.setEquipUsage("3d");
+      });
+    }
+    if (el.equipUsage2d) {
+      el.equipUsage2d.addEventListener("click", function () {
+        setCopyFeedback("", "");
+        store.setEquipUsage("2d");
+      });
+    }
 
     el.ctxViewpoint.addEventListener("input", function () {
       store.updateProjectContext({ viewpoint: el.ctxViewpoint.value });
@@ -722,5 +841,27 @@
   };
 
   bindEvents();
+
+  // Optional localStorage restore (OFF by default)
+  var storageEnabled = CPT.storage.isEnabled();
+  updateStorageHeaderUI(storageEnabled);
+  if (storageEnabled) {
+    var savedDraft = CPT.storage.loadSnapshot();
+    if (savedDraft) {
+      isHydrating = true;
+      store.hydrateSnapshot(savedDraft);
+      isHydrating = false;
+      if (savedDraft.imagesOmittedDueToQuota) {
+        setNotice(
+          el.storageStatus,
+          "이미지는 용량이 커서 새로고침 후 다시 첨부해 주세요. 입력 글과 설정은 복원했어요.",
+          "warn"
+        );
+      } else {
+        setNotice(el.storageStatus, "임시 저장된 작업을 복원했어요.", "ok");
+      }
+      return;
+    }
+  }
   render(store.getSnapshot());
 })();

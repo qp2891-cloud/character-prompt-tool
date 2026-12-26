@@ -117,6 +117,49 @@
       return { attachments: optionalRefs, requiredCount: 0, hasAmbiguousTarget: false, targetFormat: "single" };
     }
 
+    if (intent === "pose_3d_multiview") {
+      if (!baselineAsset) {
+        return { attachments: [], requiredCount: 0, hasAmbiguousTarget: false, targetFormat: "single", missingFrontReference: true };
+      }
+      return {
+        attachments: [
+          {
+            order: 1,
+            assetId: baselineAsset.id,
+            asset: baselineAsset,
+            role: baselineInfo.isApproved ? "approved" : "original",
+            label: "정면 A-포즈 기준 그림",
+            required: true
+          }
+        ],
+        requiredCount: 1,
+        hasAmbiguousTarget: false,
+        targetFormat: "single",
+        missingFrontReference: false
+      };
+    }
+
+    if (intent === "standalone_equip") {
+      if (!baselineAsset) {
+        return { attachments: [], requiredCount: 0, hasAmbiguousTarget: false, targetFormat: "single" };
+      }
+      return {
+        attachments: [
+          {
+            order: 1,
+            assetId: baselineAsset.id,
+            asset: baselineAsset,
+            role: baselineInfo.isApproved ? "approved" : "original",
+            label: "화풍·디자인 참고 그림",
+            required: true
+          }
+        ],
+        requiredCount: 1,
+        hasAmbiguousTarget: false,
+        targetFormat: "single"
+      };
+    }
+
     if (intent === "method_advice") {
       if (!baselineAsset) {
         return { attachments: [], requiredCount: 0, hasAmbiguousTarget: false, targetFormat: "single" };
@@ -419,6 +462,10 @@
       hasSwappableArm: Boolean(parsed.slotInfo.hasSwappableArm || project.slotInfo.hasSwappableArm)
     };
 
+    var equipUsage = parsed.equipUsage || snap.equipUsage || "3d";
+    var hasEquipContext = Boolean(project.rawSlotCount || project.rawEquipmentNote);
+    var missingFrontReference = Boolean(attachmentPlan.missingFrontReference);
+
     // Build explicit rule flags with contradiction elimination
     var rules = [];
     if (intent === "game_diagnosis") {
@@ -427,6 +474,37 @@
       if (symptom === "clip") rules.push("check_occlusion_and_draw_order");
       if (symptom === "flip") rules.push("check_flip_generic_no_guess");
       rules.push("no_unverified_settings_claim");
+    } else if (intent === "pose_3d_front") {
+      rules.push("pose_3d_front_orthographic_apose");
+      if (attachmentPlan.requiredCount > 0) {
+        rules.push("require_attachment_abort");
+        rules.push("image_text_as_design_only");
+        rules.push("preserve_reference_for_3d_repose");
+      } else {
+        rules.push("text_only_3d_front");
+      }
+    } else if (intent === "pose_3d_multiview") {
+      rules.push("pose_3d_multiview_side_back");
+      if (attachmentPlan.requiredCount > 0) {
+        rules.push("require_attachment_abort");
+        rules.push("image_text_as_design_only");
+      } else {
+        rules.push("multiview_reference_missing");
+      }
+    } else if (intent === "standalone_equip") {
+      rules.push("standalone_equip_isolated_item");
+      if (equipUsage === "2d") {
+        rules.push("equip_target_2d_overlay");
+      } else {
+        rules.push("equip_target_3d_glb");
+      }
+      if (hasEquipContext) {
+        rules.push("equip_project_slot_context");
+      }
+      if (attachmentPlan.requiredCount > 0) {
+        rules.push("require_attachment_abort");
+        rules.push("image_text_as_design_only");
+      }
     } else if (intent === "method_advice") {
       if (attachmentPlan.requiredCount > 0) rules.push("require_attachment_abort");
       if (slotInfo.hasMultiSlotSwap) {
@@ -548,6 +626,11 @@
     if (viewpoint === "front") confirmed.push("앞모습 시점");
     if (viewpoint === "quarter") confirmed.push("쿼터뷰 시점");
     if (slotInfo.slotCount) confirmed.push("신체 슬롯 " + slotInfo.slotCount + "개");
+    if (intent === "standalone_equip") {
+      confirmed.push(equipUsage === "2d" ? "장비 용도: 2D 오버레이용" : "장비 용도: 3D 생성용 (.glb)");
+      if (project.rawSlotCount && !slotInfo.slotCount) confirmed.push("슬롯 정보: " + project.rawSlotCount);
+      if (project.rawEquipmentNote) confirmed.push("장비 메모: " + project.rawEquipmentNote);
+    }
     if (project.rawViewpoint || project.rawSlotCount || project.rawEquipmentNote) {
       confirmed.push("선택 프로젝트 조건 반영");
     }
@@ -584,6 +667,9 @@
     if (intent === "base_design" && attachmentPlan.requiredCount > 0 && (viewpoint === "front" || !viewpoint)) {
       unknowns.push("보이지 않는 뒷면·가려진 부위");
     }
+    if (intent === "pose_3d_multiview" && missingFrontReference) {
+      unknowns.push("정면 A-포즈 기준 그림 미첨부(첨부 권장)");
+    }
     if (intent === "game_diagnosis") {
       unknowns.push("실제 게임 엔진 설정값 및 렌더링 파이프라인 상태");
     }
@@ -605,6 +691,7 @@
       bodyType: bodyType,
       viewpoint: viewpoint,
       symptom: symptom,
+      equipUsage: equipUsage,
       traits: {
         cape: traits.cape,
         asymmetric: traits.asymmetric,
@@ -632,6 +719,8 @@
       slotInfo: slotInfo,
       traits: traits,
       symptom: symptom,
+      equipUsage: equipUsage,
+      missingFrontReference: missingFrontReference,
       project: project,
       originalDescription: snap.originalDescription || "",
       rules: rules,

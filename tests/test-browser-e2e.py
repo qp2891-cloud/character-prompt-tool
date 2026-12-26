@@ -15,6 +15,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ZIP_PATH = PROJECT_ROOT.parent / "CharacterPromptTool-v0.1.zip"
 SCRATCH_CAPTURE_ENV = os.environ.get("CPT_CAPTURE_JSON", "").strip()
 SCRATCH_CAPTURE = Path(SCRATCH_CAPTURE_ENV) if SCRATCH_CAPTURE_ENV else None
+SCREENSHOT_DIR_ENV = os.environ.get("CPT_SCREENSHOT_DIR", "").strip()
+SCREENSHOT_DIR = Path(SCREENSHOT_DIR_ENV) if SCREENSHOT_DIR_ENV else None
 
 
 def make_png_bytes(width: int, height: int, pixel_fn) -> bytes:
@@ -416,7 +418,122 @@ def main():
                 f"localStorage_len={ls_len}",
             )
 
-            # --- 10. Extracted ZIP smoke test in Korean + space path ---
+            # --- 10. v0.2 Feature Tests ---
+            # 10a. 3D front A-pose (text + image)
+            page.goto(file_url(PROJECT_ROOT / "index.html"))
+            page.wait_for_selector("#request-input")
+            page.fill("#request-input", "푸른 바이저의 소형 탐사 로봇")
+            page.click("#act-3d-front")
+            p_3d_front = page.input_value("#prompt-output")
+            captures["v02_3d_front"] = p_3d_front
+            record(
+                "E2E-20 v0.2 3D front A-pose preset generates orthographic symmetric rules",
+                ("직교(Orthographic)" in p_3d_front)
+                and ("대칭 A-포즈" in p_3d_front)
+                and ("약 40°" in p_3d_front)
+                and ("손가락을 서로 분리" in p_3d_front)
+                and ("매트 3D 또는 셀셰이딩" in p_3d_front),
+            )
+
+            # 10b. Multiview side & back WITHOUT front image warns in banner and facts
+            page.click("#act-3d-multiview")
+            page.click("#facts-details > summary")
+            mv_facts = page.inner_text("#facts-content")
+            p_mv_no_img = page.input_value("#prompt-output")
+            mv_warn_vis = page.is_visible("#multiview-warn")
+            record(
+                "E2E-21 v0.2 Multiview without front image warns in UI and facts disclosure",
+                mv_warn_vis
+                and ("정면 A-포즈 기준 그림 미첨부(첨부 권장)" in mv_facts)
+                and ("측면(Side)" in p_mv_no_img)
+                and ("후면(Back)" in p_mv_no_img),
+            )
+
+            # Attach image -> warning disappears
+            page.set_input_files("#file-input", str(hero_png))
+            page.wait_for_selector("#asset-tray:not([hidden])")
+            mv_warn_after = page.is_visible("#multiview-warn")
+            record(
+                "E2E-22 v0.2 Multiview clears missing-reference warning once image is attached",
+                not mv_warn_after,
+            )
+
+            # 10c. Standalone equipment mode + project slot/equipment context + 3D/2D toggle
+            page.click("#project-details > summary")
+            page.fill("#ctx-slots", "6개 신체 슬롯")
+            page.fill("#ctx-equipment", "오른팔 커터, 왼팔 문짝 방패")
+            page.click("#act-equip")
+            page.fill("#request-input", "오른팔 커터")
+            page.press("#request-input", "Enter")
+            p_eq_3d = page.input_value("#prompt-output")
+            page.click("#equip-usage-2d")
+            p_eq_2d = page.input_value("#prompt-output")
+            captures["v02_equip_3d"] = p_eq_3d
+            captures["v02_equip_2d"] = p_eq_2d
+            record(
+                "E2E-23 v0.2 Standalone equipment reflects slot/memo & switches 3D/2D usage",
+                ("캐릭터 몸체, 팔, 손, 얼굴을 절대 그리지 말고" in p_eq_3d)
+                and ("6개 신체 슬롯" in p_eq_3d)
+                and ("3D Image-to-3D (.glb)" in p_eq_3d)
+                and ("2D 오버레이용" in p_eq_2d),
+            )
+
+            # Capture AFTER screenshots in active v0.2 state (desktop + mobile)
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.wait_for_timeout(120)
+                page.screenshot(path=str(SCREENSHOT_DIR / "after_desktop_1280_equip.png"), full_page=True)
+                page.set_viewport_size({"width": 375, "height": 812})
+                page.wait_for_timeout(120)
+                overflow_v02 = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                page.screenshot(path=str(SCREENSHOT_DIR / "after_mobile_375_equip.png"), full_page=True)
+                record(
+                    "E2E-24 v0.2 Mobile viewport (375px) has zero horizontal overflow",
+                    overflow_v02 <= 1,
+                    f"overflow={overflow_v02}px",
+                )
+                page.set_viewport_size({"width": 1280, "height": 900})
+
+            # 10d. Optional localStorage toggle ON -> reload restore -> New Character clear -> OFF clear
+            header_note_off = page.inner_text("#session-note")
+            page.check("#storage-toggle", force=True)
+            header_note_on = page.inner_text("#session-note")
+            page.reload()
+            page.wait_for_selector("#request-input")
+            restored_text = page.input_value("#request-input")
+            restored_note = page.inner_text("#session-note")
+            restored_checked = page.is_checked("#storage-toggle")
+            record(
+                "E2E-25 v0.2 localStorage toggle ON persists and restores state across reload",
+                ("이 탭 안에서만 보관돼요" in header_note_off)
+                and ("이 브라우저에 임시 저장 중" in header_note_on)
+                and restored_checked
+                and ("이 브라우저에 임시 저장 중" in restored_note)
+                and (restored_text == "오른팔 커터"),
+                f"restored_text={restored_text!r}",
+            )
+
+            # New character clears draft from localStorage
+            page.click("#reset-btn")
+            draft_after_reset = page.evaluate("() => localStorage.getItem('cpt_v02_draft')")
+            record(
+                "E2E-26 v0.2 '새 캐릭터' deletes stored draft cleanly",
+                draft_after_reset is None,
+            )
+
+            # Toggle OFF removes enabled & draft keys completely
+            page.fill("#request-input", "테스트 문장")
+            page.wait_for_timeout(50)
+            page.uncheck("#storage-toggle", force=True)
+            ls_after_off = page.evaluate("() => localStorage.length")
+            record(
+                "E2E-27 v0.2 Turning storage toggle OFF removes all localStorage keys",
+                ls_after_off == 0 and ("이 탭 안에서만 보관돼요" in page.inner_text("#session-note")),
+                f"localStorage_len={ls_after_off}",
+            )
+
+            # --- 10e. Extracted ZIP smoke test in Korean + space path ---
             page_zip = context.new_page()
             page_zip.on("request", on_request)
             page_zip.on("pageerror", lambda err: page_errors.append(str(err)))
@@ -428,18 +545,18 @@ def main():
             captures["text_only_robot"] = p_zip_txt
             att_hidden = page_zip.evaluate("() => document.getElementById('attachment-panel').hidden")
             record(
-                "E2E-20 Extracted ZIP runs under Korean+space file:// path (text-only hides attachment panel)",
+                "E2E-28 Extracted ZIP runs under Korean+space file:// path (text-only hides attachment panel)",
                 ("하얀 탐사복의 작은 로봇" in p_zip_txt) and att_hidden is True,
             )
 
             # --- 11. Zero external requests & zero page/console errors ---
             record(
-                "E2E-21 Zero external network requests (T17 offline guarantee)",
+                "E2E-29 Zero external network requests (T17 offline guarantee)",
                 len(external_requests) == 0,
                 f"external={external_requests}",
             )
             record(
-                "E2E-22 Zero uncaught page errors or console errors",
+                "E2E-30 Zero uncaught page errors or console errors",
                 len(page_errors) == 0 and len(console_errors) == 0,
                 f"page_errors={page_errors}, console_errors={console_errors}",
             )

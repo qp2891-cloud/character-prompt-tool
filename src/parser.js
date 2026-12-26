@@ -311,6 +311,17 @@
     return null;
   }
 
+  function extractEquipUsage(text) {
+    if (!text) return null;
+    if (/2d\s*(?:오버레이|용|스프라이트|파츠|에셋)|오버레이\s*용?/i.test(text)) {
+      return "2d";
+    }
+    if (/3d\s*(?:용|모델|생성|\.glb|glb)|\.glb|\bglb\b|image\s*-?\s*to\s*-?\s*3d|메쉬|메시/i.test(text)) {
+      return "3d";
+    }
+    return null;
+  }
+
   function detectIntent(text, activeMode, hasImage, hasOriginalDesc) {
     var mode = activeMode && activeMode !== "auto" ? activeMode : null;
 
@@ -335,7 +346,18 @@
       return "method_advice";
     }
 
-    // 3. Explicit follow-up / local edit signals
+    // 3. Explicit v0.2 3D & standalone equipment presets (regression-safe regexes)
+    if (/멀티뷰|옆\s*[·,/\s]\s*뒷모습|측면\s*(?:및|과|와|·|,)?\s*(?:후면|뒷모습)|옆모습\s*(?:및|과|와|·|,)?\s*뒷모습/i.test(text)) {
+      return "pose_3d_multiview";
+    }
+    if (/3d\s*용?\s*정면|a\s*-?\s*포즈|\ba\s*pose\b|image\s*-?\s*to\s*-?\s*3d|trellis|meshy|mixamo/i.test(text)) {
+      return "pose_3d_front";
+    }
+    if (/단독\s*장비|장비\s*파츠|파츠\s*단독|장비만\s*(?:만들|뽑|그려|제작)|아이템만\s*(?:만들|뽑|그려|제작)|소품만\s*(?:만들|뽑|그려|제작)|본체\s*없이/i.test(text)) {
+      return "standalone_equip";
+    }
+
+    // 4. Explicit follow-up / local edit signals
     var isFollowUpEdit =
       /(?:만\s*다시|만\s*고쳐|만\s*수정|만\s*바꿔|다시\s*고쳐|부분만\s*수정|국소\s*수정|이\s*부분만)/.test(text) ||
       /고쳐|수정해|수정하|잘못됐|틀렸/.test(text);
@@ -384,8 +406,11 @@
   }
 
   function isActionOnlyWithoutDesign(intent, text, hasImage, hasOriginalDesc) {
-    if (intent === "game_diagnosis" || intent === "method_advice") {
+    if (intent === "game_diagnosis" || intent === "method_advice" || intent === "pose_3d_multiview" || intent === "standalone_equip") {
       return false;
+    }
+    if (intent === "pose_3d_front") {
+      return !hasImage && !hasOriginalDesc && !String(text || "").trim();
     }
     if (hasImage || hasOriginalDesc) {
       return false;
@@ -434,6 +459,7 @@
     var slotInfo = extractSlotInfo(text);
     var traits = extractTraits(text);
     var symptom = extractSymptom(text);
+    var equipUsage = extractEquipUsage(text);
     var needsDesignInput = isActionOnlyWithoutDesign(intent, text, hasImage, hasOriginalDesc);
 
     var isPartOverride =
@@ -463,6 +489,7 @@
       slotInfo: slotInfo,
       traits: traits,
       symptom: symptom,
+      equipUsage: equipUsage,
       isCharacterDescriptionCandidate:
         intent === "base_design" && text.length > 0 && !scopedEdit && !hasImage
     };
@@ -481,6 +508,7 @@
     extractSlotInfo: extractSlotInfo,
     extractTraits: extractTraits,
     extractSymptom: extractSymptom,
+    extractEquipUsage: extractEquipUsage,
     parseRequest: parseRequest
   };
 });
