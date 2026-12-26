@@ -498,21 +498,82 @@
       }
     }
 
-    // Animation clip names & max duration
+    // Animation clip names, exact per-clip durations, & max duration
     var animationNames = [];
+    var animationClips = [];
     var animationMaxDurationSec = 0;
     for (var ai = 0; ai < animations.length; ai++) {
       var anim = animations[ai];
-      animationNames.push(anim.name ? sanitizeText(anim.name).slice(0, 40) : "clip_" + (ai + 1));
+      var clipName = anim.name ? sanitizeText(anim.name).slice(0, 40) : "clip_" + (ai + 1);
+      animationNames.push(clipName);
+      var clipDur = 0;
       if (Array.isArray(anim.samplers)) {
         for (var asi = 0; asi < anim.samplers.length; asi++) {
           var inAcc = gltf.accessors && gltf.accessors[anim.samplers[asi].input];
           if (inAcc && Array.isArray(inAcc.max) && typeof inAcc.max[0] === "number") {
+            var minT = Array.isArray(inAcc.min) && typeof inAcc.min[0] === "number" ? inAcc.min[0] : 0;
+            var dur = Math.max(0, inAcc.max[0] - minT);
+            if (dur > clipDur) clipDur = dur;
             if (inAcc.max[0] > animationMaxDurationSec) animationMaxDurationSec = inAcc.max[0];
           }
         }
       }
+      animationClips.push({ name: clipName, durationSec: roundNum(clipDur, 3) });
     }
+
+    // Node names (for socket / bone convention check)
+    var nodeNames = [];
+    for (var nni = 0; nni < nodes.length && nodeNames.length < 128; nni++) {
+      if (nodes[nni] && typeof nodes[nni].name === "string" && nodes[nni].name.trim()) {
+        nodeNames.push(sanitizeText(nodes[nni].name).slice(0, 48));
+      }
+    }
+
+    // Root node unapplied scale / rotation check
+    var rootUnappliedScale = false;
+    var rootUnappliedRotation = false;
+    var rootIssues = [];
+    for (var rti = 0; rti < rootIndices.length; rti++) {
+      var rIdx = rootIndices[rti];
+      var rNode = nodes[rIdx];
+      if (!rNode) continue;
+      var rLabel = rNode.name ? sanitizeText(rNode.name).slice(0, 32) : ("root_" + rIdx);
+      if (Array.isArray(rNode.matrix) && rNode.matrix.length === 16) {
+        var m = rNode.matrix;
+        var sx = Math.hypot(m[0], m[1], m[2]);
+        var sy = Math.hypot(m[4], m[5], m[6]);
+        var sz = Math.hypot(m[8], m[9], m[10]);
+        if (Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001 || Math.abs(sz - 1) > 0.001) {
+          rootUnappliedScale = true;
+          rootIssues.push(rLabel + " scale=[" + roundNum(sx, 2) + "," + roundNum(sy, 2) + "," + roundNum(sz, 2) + "]");
+        }
+        var nx0 = sx > 0 ? m[0] / sx : 1, ny0 = sx > 0 ? m[1] / sx : 0, nz0 = sx > 0 ? m[2] / sx : 0;
+        var nx1 = sy > 0 ? m[4] / sy : 0, ny1 = sy > 0 ? m[5] / sy : 1, nz1 = sy > 0 ? m[6] / sy : 0;
+        var nx2 = sz > 0 ? m[8] / sz : 0, ny2 = sz > 0 ? m[9] / sz : 0, nz2 = sz > 0 ? m[10] / sz : 1;
+        if (Math.abs(nx0 - 1) > 0.001 || Math.abs(ny1 - 1) > 0.001 || Math.abs(nz2 - 1) > 0.001 ||
+            Math.abs(ny0) > 0.001 || Math.abs(nz0) > 0.001 || Math.abs(nx1) > 0.001 ||
+            Math.abs(nz1) > 0.001 || Math.abs(nx2) > 0.001 || Math.abs(ny2) > 0.001) {
+          rootUnappliedRotation = true;
+          rootIssues.push(rLabel + " 미적용 회전(matrix)");
+        }
+      } else {
+        if (Array.isArray(rNode.scale) && rNode.scale.length >= 3) {
+          if (Math.abs(rNode.scale[0] - 1) > 0.001 || Math.abs(rNode.scale[1] - 1) > 0.001 || Math.abs(rNode.scale[2] - 1) > 0.001) {
+            rootUnappliedScale = true;
+            rootIssues.push(rLabel + " scale=[" + roundNum(rNode.scale[0], 2) + "," + roundNum(rNode.scale[1], 2) + "," + roundNum(rNode.scale[2], 2) + "]");
+          }
+        }
+        if (Array.isArray(rNode.rotation) && rNode.rotation.length >= 4) {
+          if (Math.abs(rNode.rotation[0]) > 0.001 || Math.abs(rNode.rotation[1]) > 0.001 ||
+              Math.abs(rNode.rotation[2]) > 0.001 || Math.abs(Math.abs(rNode.rotation[3]) - 1) > 0.001) {
+            rootUnappliedRotation = true;
+            rootIssues.push(rLabel + " 미적용 회전(quaternion)");
+          }
+        }
+      }
+    }
+
+    var images = Array.isArray(gltf.images) ? gltf.images : [];
 
     return {
       ok: true,
@@ -526,14 +587,22 @@
       vertexCount: vertexCount,
       triangleCount: triangleCount,
       bbox3d: bbox3d,
+      nodeNames: nodeNames,
+      rootTransforms: {
+        hasUnappliedScale: rootUnappliedScale,
+        hasUnappliedRotation: rootUnappliedRotation,
+        issues: rootIssues
+      },
       skinCount: skins.length,
       jointCount: Object.keys(jointIdSet).length,
       jointNames: jointNames,
       animationCount: animations.length,
       animationNames: animationNames,
+      animationClips: animationClips,
       animationMaxDurationSec: roundNum(animationMaxDurationSec, 2),
       materialCount: materials.length,
       textureCount: textures.length,
+      imageCount: images.length,
       hasMissingExternalBuffers: hasMissingExternalBuffers,
       previewGeometry: {
         vertices: new Float32Array(rawVerts),
@@ -589,6 +658,7 @@
     }
 
     var offset = 12;
+    var chunkIndex = 0;
     var jsonText = null;
     var binBytes = null;
 
@@ -599,12 +669,16 @@
       if (offset + chunkLen > totalLen) {
         return { ok: false, error: "GLB 청크 데이터가 손상되었거나 잘렸어요." };
       }
+      if (chunkIndex === 0 && chunkType !== CHUNK_JSON) {
+        return { ok: false, error: "GLB Chunk 0 타입이 JSON(0x4E4F534A)이 아니에요." };
+      }
       var slice = new Uint8Array(arrayBuffer, offset, chunkLen);
       if (chunkType === CHUNK_JSON && jsonText === null) {
         jsonText = decodeUtf8(slice).replace(/\u0000+$/g, "");
       } else if (chunkType === CHUNK_BIN && binBytes === null) {
         binBytes = slice;
       }
+      chunkIndex += 1;
       offset += chunkLen;
     }
 
@@ -1459,13 +1533,382 @@
     }
   }
 
+  var DEFAULT_3D_VERIFIER_CONFIG = {
+    triBudget: 15000,
+    groundTolM: 0.02,
+    minHeightM: 1.4,
+    maxHeightM: 2.0,
+    characterRole: "fixed",
+    enforceSockets: false,
+    requiredSockets: ["head", "rarm", "larm", "core", "legs", "shell"],
+    requiredClips: ["Idle", "Walk", "Run", "Action", "Hit"]
+  };
+
+  function normalizeListParam(val, fallback) {
+    if (Array.isArray(val)) {
+      return val.map(function (v) { return String(v || "").trim(); }).filter(Boolean);
+    }
+    if (typeof val === "string") {
+      return val.split(/[\r\n,;]+/).map(function (v) { return v.trim(); }).filter(Boolean);
+    }
+    return fallback.slice();
+  }
+
+  function normalizeContractConfig(raw) {
+    var src = raw && typeof raw === "object" ? raw : {};
+    var triBudget = Number(src.triBudget);
+    var groundTolM = Number(src.groundTolM);
+    var minHeightM = Number(src.minHeightM);
+    var maxHeightM = Number(src.maxHeightM);
+    return {
+      triBudget: Number.isFinite(triBudget) && triBudget > 0 ? Math.round(triBudget) : DEFAULT_3D_VERIFIER_CONFIG.triBudget,
+      groundTolM: Number.isFinite(groundTolM) && groundTolM >= 0 ? groundTolM : DEFAULT_3D_VERIFIER_CONFIG.groundTolM,
+      minHeightM: Number.isFinite(minHeightM) && minHeightM >= 0 ? minHeightM : DEFAULT_3D_VERIFIER_CONFIG.minHeightM,
+      maxHeightM: Number.isFinite(maxHeightM) && maxHeightM > 0 ? maxHeightM : DEFAULT_3D_VERIFIER_CONFIG.maxHeightM,
+      characterRole: src.characterRole === "customizable" ? "customizable" : "fixed",
+      enforceSockets: Boolean(src.enforceSockets),
+      requiredSockets: normalizeListParam(src.requiredSockets, DEFAULT_3D_VERIFIER_CONFIG.requiredSockets),
+      requiredClips: normalizeListParam(src.requiredClips, DEFAULT_3D_VERIFIER_CONFIG.requiredClips)
+    };
+  }
+
+  function matchesNamedToken(haystackName, targetName) {
+    var raw = String(haystackName || "");
+    var tgt = String(targetName || "").trim().toLowerCase();
+    if (!raw || !tgt) return false;
+    var low = raw.toLowerCase();
+    if (low === tgt) return true;
+    var escaped = tgt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    var re = new RegExp("(^|[^a-z0-9])" + escaped + "([^a-z0-9]|$)");
+    if (re.test(low)) return true;
+    // Handle camelCase boundaries such as SocketHead or Bip01Rarm
+    var splitCamel = raw.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    return re.test(splitCamel);
+  }
+
+  function verifyModel3dContract(parsed, config) {
+    var cfg = normalizeContractConfig(config);
+    if (!parsed || !parsed.ok) {
+      var errMsg = (parsed && parsed.error) || "유효하지 않은 3D 파일이에요.";
+      return {
+        ok: false,
+        status: "FAIL",
+        errorCount: 1,
+        warnCount: 0,
+        checks: [{ id: "format", title: "1. 포맷 무결성", status: "fail", metric: "오류", detail: errMsg }],
+        issues: [{ checkId: "format", severity: "error", message: errMsg }],
+        summaryMeta: {
+          missingSockets: [],
+          matchedSockets: [],
+          missingClips: [],
+          zeroDurationClips: [],
+          rootUnappliedScale: false,
+          rootUnappliedRotation: false
+        },
+        measured: null,
+        config: cfg
+      };
+    }
+
+    var issues = [];
+    var b = parsed.bbox3d || { minY: 0, height: 0, width: 0, depth: 0, empty: true };
+    var rt = parsed.rootTransforms || { hasUnappliedScale: false, hasUnappliedRotation: false, issues: [] };
+    var imgCount = typeof parsed.imageCount === "number" ? parsed.imageCount : 0;
+
+    // 1. Format integrity
+    var fmtStatus = "pass";
+    var fmtDetail = parsed.format + " v" + parsed.gltfVersion + " 정상 (메시 " + parsed.meshCount + "개 · 프리머티브 " + parsed.primitiveCount + "개)";
+    if (parsed.meshCount === 0 || parsed.triangleCount === 0) {
+      fmtStatus = "fail";
+      fmtDetail = "표시할 3D 메시나 삼각형 데이터가 없어요.";
+      issues.push({ checkId: "format", severity: "error", message: "메시 또는 삼각형 수 0개 (유효한 지오메트리 누락)" });
+    } else if (parsed.hasMissingExternalBuffers) {
+      fmtStatus = "warn";
+      fmtDetail = "외부 .bin 버퍼가 누락되어 메타데이터만 확인했습니다. 단일 .glb 패킹을 권장합니다.";
+      issues.push({ checkId: "format", severity: "warn", message: "외부 .bin 파일 누락 (.glb 단일 파일 권장)" });
+    }
+    var chFormat = {
+      id: "format",
+      title: "1. 포맷 무결성",
+      status: fmtStatus,
+      metric: parsed.format + " v" + parsed.gltfVersion,
+      detail: fmtDetail
+    };
+
+    // 2. Polycount / vertex / material / texture
+    var polyStatus = "pass";
+    var polyNotes = [];
+    if (parsed.triangleCount > cfg.triBudget) {
+      polyStatus = "fail";
+      var overMsg = "삼각형 수 " + parsed.triangleCount.toLocaleString() + " > 예산 " + cfg.triBudget.toLocaleString();
+      polyNotes.push(overMsg);
+      issues.push({ checkId: "poly_material", severity: "error", message: overMsg });
+    } else {
+      polyNotes.push("삼각형 " + parsed.triangleCount.toLocaleString() + " / 예산 " + cfg.triBudget.toLocaleString());
+    }
+    polyNotes.push("버텍스 " + parsed.vertexCount.toLocaleString());
+    if (parsed.materialCount === 0) {
+      if (polyStatus === "pass") polyStatus = "warn";
+      polyNotes.push("머티리얼 누락");
+      issues.push({ checkId: "poly_material", severity: "warn", message: "머티리얼(materials)이 비어 있음" });
+    } else {
+      polyNotes.push("재질 " + parsed.materialCount);
+    }
+    if (parsed.textureCount === 0 && imgCount === 0) {
+      if (polyStatus === "pass") polyStatus = "warn";
+      polyNotes.push("텍스처/이미지 0개");
+      issues.push({ checkId: "poly_material", severity: "warn", message: "텍스처/이미지 미포함 (단색 머티리얼 또는 누락 확인 필요)" });
+    } else {
+      polyNotes.push("텍스처 " + parsed.textureCount + "/이미지 " + imgCount);
+    }
+    var chPoly = {
+      id: "poly_material",
+      title: "2. 폴리곤 · 버텍스 · 머티리얼",
+      status: polyStatus,
+      metric: parsed.triangleCount.toLocaleString() + " / " + cfg.triBudget.toLocaleString() + " tris",
+      detail: polyNotes.join(" · ")
+    };
+
+    // 3. Grounding (minY) / Height scale / Root transform
+    var grStatus = "pass";
+    var grNotes = [];
+    if (b.empty) {
+      grStatus = "warn";
+      grNotes.push("바운딩 박스 미확인");
+      issues.push({ checkId: "ground_scale_root", severity: "warn", message: "POSITION min/max 부재로 minY·키 미확인" });
+    } else {
+      var absMinY = Math.abs(b.minY);
+      if (absMinY > cfg.groundTolM) {
+        grStatus = "fail";
+        var groundMsg = b.minY > 0
+          ? ("발바닥 들림 (minY = +" + b.minY + "m)")
+          : ("발바닥 묻힘 (minY = " + b.minY + "m)");
+        grNotes.push(groundMsg);
+        issues.push({ checkId: "ground_scale_root", severity: "error", message: groundMsg });
+      } else {
+        grNotes.push("접지 정상 (minY = " + b.minY + "m)");
+      }
+      if (b.height < cfg.minHeightM || b.height > cfg.maxHeightM) {
+        if (grStatus === "pass") grStatus = "warn";
+        var scaleMsg = "캐릭터 키 범위 이탈 (" + b.height + "m, 기준 " + cfg.minHeightM + "~" + cfg.maxHeightM + "m)";
+        grNotes.push(scaleMsg);
+        issues.push({ checkId: "ground_scale_root", severity: "warn", message: scaleMsg });
+      } else {
+        grNotes.push("키 " + b.height + "m");
+      }
+    }
+    if (rt.hasUnappliedScale || rt.hasUnappliedRotation) {
+      grStatus = "fail";
+      var rtKinds = [];
+      if (rt.hasUnappliedScale) rtKinds.push("스케일");
+      if (rt.hasUnappliedRotation) rtKinds.push("회전");
+      var rtMsg = "루트 노드 미적용 " + rtKinds.join("·") + " 감지" + (rt.issues.length ? " (" + rt.issues.slice(0, 2).join(", ") + ")" : "");
+      grNotes.push(rtMsg);
+      issues.push({ checkId: "ground_scale_root", severity: "error", message: rtMsg });
+    } else {
+      grNotes.push("루트 트랜스폼 단위 정상");
+    }
+    var chGround = {
+      id: "ground_scale_root",
+      title: "3. 접지(minY) · 키 · 루트 트랜스폼",
+      status: grStatus,
+      metric: b.empty ? "미확인" : ("minY " + b.minY + "m · " + b.height + "m"),
+      detail: grNotes.join(" · ")
+    };
+
+    // 4. Bones / socket naming convention
+    var allNames = []
+      .concat(Array.isArray(parsed.nodeNames) ? parsed.nodeNames : [])
+      .concat(Array.isArray(parsed.jointNames) ? parsed.jointNames : []);
+    var matchedSockets = [];
+    var missingSockets = [];
+    cfg.requiredSockets.forEach(function (reqSock) {
+      var found = allNames.some(function (nm) { return matchesNamedToken(nm, reqSock); });
+      if (found) matchedSockets.push(reqSock);
+      else missingSockets.push(reqSock);
+    });
+    var shouldEnforceSockets = cfg.characterRole === "customizable" || cfg.enforceSockets;
+    var sockStatus;
+    var sockDetail;
+    if (cfg.requiredSockets.length === 0) {
+      sockStatus = "info";
+      sockDetail = "필수 소켓 목록이 비어 있어요.";
+    } else if (missingSockets.length === 0) {
+      sockStatus = "pass";
+      sockDetail = "필수 소켓 " + matchedSockets.length + "개 전부 확인 (" + matchedSockets.join(", ") + ").";
+    } else if (shouldEnforceSockets) {
+      sockStatus = "fail";
+      var sockMsg = "필수 소켓 누락: " + missingSockets.join(", ");
+      sockDetail = sockMsg + (matchedSockets.length ? " (확인됨: " + matchedSockets.join(", ") + ")" : "");
+      issues.push({ checkId: "sockets", severity: "error", message: sockMsg });
+    } else {
+      sockStatus = "info";
+      sockDetail = "고정 외형 모드(미강제) — 미발견 소켓: " + missingSockets.join(", ");
+    }
+    var chSockets = {
+      id: "sockets",
+      title: "4. 본 · 소켓 이름 규약",
+      status: sockStatus,
+      metric: matchedSockets.length + " / " + cfg.requiredSockets.length + "개",
+      detail: sockDetail
+    };
+
+    // 5. Animation clips & zero-duration check
+    var clips = Array.isArray(parsed.animationClips) ? parsed.animationClips : [];
+    var missingClips = [];
+    var zeroDurationClips = [];
+    clips.forEach(function (cl) {
+      if (!cl || typeof cl.durationSec !== "number" || cl.durationSec <= 0) {
+        zeroDurationClips.push((cl && cl.name) || "unnamed");
+      }
+    });
+    cfg.requiredClips.forEach(function (reqClip) {
+      var foundClip = clips.some(function (cl) { return matchesNamedToken(cl && cl.name, reqClip); });
+      if (!foundClip) missingClips.push(reqClip);
+    });
+    var animStatus = "pass";
+    var animNotes = [];
+    if (cfg.requiredClips.length > 0 && missingClips.length > 0) {
+      animStatus = "fail";
+      var mcMsg = "누락 클립: " + missingClips.join(", ");
+      animNotes.push(mcMsg);
+      issues.push({ checkId: "animations", severity: "error", message: mcMsg });
+    }
+    if (zeroDurationClips.length > 0) {
+      animStatus = "fail";
+      var zcMsg = "길이 0초 클립: " + zeroDurationClips.join(", ");
+      animNotes.push(zcMsg);
+      issues.push({ checkId: "animations", severity: "error", message: zcMsg });
+    }
+    if (animNotes.length === 0) {
+      animNotes.push(clips.length > 0
+        ? ("클립 " + clips.length + "개 정상 (" + clips.slice(0, 6).map(function (c) { return c.name + " " + c.durationSec + "s"; }).join(", ") + ")")
+        : "필수 클립 없음 (정적 메시)");
+    }
+    var chAnims = {
+      id: "animations",
+      title: "5. 애니메이션 클립",
+      status: animStatus,
+      metric: clips.length + "개 (요구 " + cfg.requiredClips.length + ")",
+      detail: animNotes.join(" · ")
+    };
+
+    var checks = [chFormat, chPoly, chGround, chSockets, chAnims];
+    var errorCount = 0;
+    var warnCount = 0;
+    for (var ii = 0; ii < issues.length; ii++) {
+      if (issues[ii].severity === "error") errorCount += 1;
+      else warnCount += 1;
+    }
+    var overallStatus = errorCount > 0 ? "FAIL" : (warnCount > 0 ? "WARN" : "PASS");
+
+    return {
+      ok: errorCount === 0,
+      status: overallStatus,
+      errorCount: errorCount,
+      warnCount: warnCount,
+      checks: checks,
+      issues: issues,
+      summaryMeta: {
+        missingSockets: missingSockets,
+        matchedSockets: matchedSockets,
+        missingClips: missingClips,
+        zeroDurationClips: zeroDurationClips,
+        rootUnappliedScale: Boolean(rt.hasUnappliedScale),
+        rootUnappliedRotation: Boolean(rt.hasUnappliedRotation)
+      },
+      measured: parsed,
+      config: cfg
+    };
+  }
+
+  function build3dEvidenceObject(contractReport) {
+    var rep = contractReport || {};
+    var p = rep.measured;
+    var b = (p && p.bbox3d) || { minY: 0, height: 0, width: 0, depth: 0 };
+    var meta = rep.summaryMeta || {};
+    var filename = p ? p.filename : "invalid.glb";
+    var status = rep.status || "FAIL";
+    var summary = filename + " · 3D 5대 역검증 " + status +
+      " (오류 " + (rep.errorCount || 0) + " · 경고 " + (rep.warnCount || 0) + ")";
+    return {
+      mode: "3d-glb",
+      type: "3d_glb_verify",
+      filename: filename,
+      result: status,
+      summary: summary,
+      measured: p ? {
+        format: p.format,
+        triangleCount: p.triangleCount,
+        vertexCount: p.vertexCount,
+        materialCount: p.materialCount,
+        textureCount: p.textureCount,
+        imageCount: typeof p.imageCount === "number" ? p.imageCount : 0,
+        minY: b.minY,
+        height: b.height,
+        width: b.width,
+        depth: b.depth,
+        rootUnappliedScale: Boolean(meta.rootUnappliedScale),
+        rootUnappliedRotation: Boolean(meta.rootUnappliedRotation),
+        missingSockets: meta.missingSockets || [],
+        missingClips: meta.missingClips || [],
+        zeroDurationClips: meta.zeroDurationClips || []
+      } : null,
+      issues: Array.isArray(rep.issues) ? rep.issues.slice() : [],
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  function build3dContractFixPrompt(contractReport, project) {
+    var rep = contractReport || { issues: [], checks: [], status: "FAIL" };
+    var p = rep.measured;
+    var safeFile = sanitizeText((p && p.filename) || "model.glb") || "model.glb";
+    var engine = (project && project.meta && project.meta.engine) || "godot4";
+    var engineName = engine === "threejs" ? "Web / Three.js" : (engine === "canvas2d" ? "Web / Canvas2D" : "Godot 4");
+    var issues = Array.isArray(rep.issues) ? rep.issues : [];
+
+    var lines = [
+      "[의도 잠금 헤더 · Intent-Lock]",
+      "- 대상 파일: " + safeFile + " (3D .glb/.gltf)",
+      "- 대상 엔진: " + engineName + " (코딩 에이전트 스크립트 / 엔진 임포트 기준)",
+      "- 좌표계 기준: Y-Up, 1 unit = 1m, 발바닥 원점 minY = 0.0m, 루트 scale = [1, 1, 1]",
+      "- 절대 금지: 통과한 정상 항목은 건드리지 말고 아래 검출된 불일치 항목만 수정하세요.",
+      "",
+      "[실행 전 복창 게이트 · Echo-Before-Execute]",
+      "보정 전 아래 5대 항목(대상 파일·엔진·수정 대상 결함·유지 항목·검증 방법)을 5줄로 먼저 복창하고, 불일치 시 즉시 중단하세요.",
+      "",
+      "[3D 모델 불일치 항목 원클릭 보정 지시문]"
+    ];
+    if (issues.length === 0) {
+      lines.push("- 검출된 불일치 항목이 없습니다 (모든 5대 역검증 항목 PASS).");
+    } else {
+      for (var i = 0; i < issues.length; i++) {
+        var it = issues[i];
+        lines.push((i + 1) + ". [" + (it.severity === "error" ? "오류" : "경고") + "] " + it.message);
+      }
+      lines.push(
+        "",
+        "[엔진·스크립트 보정 지침]",
+        "- 발바닥 들림/묻힘(minY) 오차는 모델 하위 메시 오프셋을 이동해 minY = 0.0m로 맞추세요.",
+        "- 루트 스케일/회전은 단위 행렬(scale=[1,1,1], rotation=[0,0,0,1])로 베이크·적용하세요.",
+        "- 삼각형 예산 초과 시 단순화(LOD/데시메이션) 스크립트로 예산 이하로 줄이고 실측 tris를 다시 보고하세요.",
+        "- 누락 소켓(head/rarm/larm/core/legs/shell)과 누락/0초 애니메이션 클립은 엔진 임포트 후처리 스크립트나 에셋 생성 단계에서 보완한 뒤, 재검수 JSON과 정면·측면·후면 스크린샷을 보고하세요."
+      );
+    }
+    return lines.join("\n");
+  }
+
   return {
     AI_3D_METRICS_REQUEST_PROMPT: AI_3D_METRICS_REQUEST_PROMPT,
+    DEFAULT_3D_VERIFIER_CONFIG: DEFAULT_3D_VERIFIER_CONFIG,
     build3dAiMetricsRequestPrompt: build3dAiMetricsRequestPrompt,
     parseGlbArrayBuffer: parseGlbArrayBuffer,
     parseGltfJsonText: parseGltfJsonText,
     parseModelFileData: parseModelFileData,
     analyzeModel3d: analyzeModel3d,
+    verifyModel3dContract: verifyModel3dContract,
+    build3dEvidenceObject: build3dEvidenceObject,
+    build3dContractFixPrompt: build3dContractFixPrompt,
     parseAi3dMetricsText: parseAi3dMetricsText,
     compareAiMetricsWithModel3d: compareAiMetricsWithModel3d,
     buildSampleAi3dMetricsJson: buildSampleAi3dMetricsJson,

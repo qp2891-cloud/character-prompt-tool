@@ -1,5 +1,55 @@
 # 검증 기록 — 게임 캐릭터 프롬프트 도구
 
+## v1.2 순수 JS 3D(`.glb`/`.gltf`) 역검증기 듀얼 모드 검증 (2026-12-26)
+
+- 작업 브랜치: `feat/v1.2-glb-3d-verifier` (기준: `feat/v1.1-sharding-gates-continuity` `98c124d`, **`main` 병합·푸시 전 로컬 커밋 상태**)
+- 주요 구현:
+  - `src/model3d-inspector.js`: GLB **Chunk 0 타입(`0x4E4F534A` JSON)** 검증 추가, `nodeNames`·`imageCount`·`rootTransforms`(미적용 scale/rotation, matrix 분해 포함)·`animationClips`(클립별 `max[0]-min[0]` 길이 계산), `DEFAULT_3D_VERIFIER_CONFIG`, `verifyModel3dContract()`(5대 역검증), `build3dEvidenceObject()`(`mode: "3d-glb"`), `build3dContractFixPrompt()`(코딩 에이전트·Godot 4 등 임포트 스크립트 기준, 금지 외부 툴명 0건).
+  - `src/core-manifest.js` / `src/station-verifiers.js` / `src/workbench-ui.js`: `SCHEMA_VERSION = "1.2"`(`1.0`/`1.1` 하위 호환), `stations.assets.verifier3d` 저장·복원, `stripLargeBinaryFields()`에 `ArrayBuffer`/`TypedArray` 차단 추가, `recordEvidence()`에서 `mode`·`filename`·`measured` 보존, `sync3dVerifierState()`로 `PASS` 시 2단계 증거 게이트 자동 연결.
+  - `src/app.js` / `src/processor-ui.js` / `src/diagnostics-ui.js` / `index.html` / `styles.css`: `.glb`/`.gltf` 투입 시 어느 탭에서든 3D 검수 모드 자동 전환, `#qa-3d-contract-panel`(삼각형 예산 프리셋 `15,000`/`5,000`, 키 범위 `1.4~2.0m`, 소켓 강제 토글, 필수 소켓/클립 입력, 5항목 카드, 증거 기록, 원클릭 보정문, `evidence` JSON 미리보기), 캐시 버스팅 `?v=1.2.0`.
+- 검증 결과:
+  - 단위 테스트 (`node tests/run-unit-tests.mjs`): **76 PASS / 0 FAIL / 0 SKIP** *(기존 72건 회귀 + v1.2 정상 `.glb` 5대 PASS/증거 게이트, 결함 `.glb` 전 항목 검출/보정문, 손상 바이너리 4종 안전 오류, `project.json` 저장·`ArrayBuffer` 스트리핑 4건)*
+  - 브라우저 E2E (`python tests/test-browser-e2e.py`): **68 PASS / 0 FAIL / 0 SKIP** *(`E2E-41`~`E2E-44` 추가: 프롬프트 탭 `.glb` 자동 전환→5대 PASS→2단계 `VERIFIED` 잠금 해제, 결함 `.glb` 검출+보정문+금지 툴명 0건, 손상 Chunk 0 안전 오류, 모바일 `375×812` 가로 넘침 `0px`, 외부 HTTP 요청 0건, 콘솔/페이지 오류 0건)*
+  - 시각 검수: `v12_valid_glb_pass_1280.png`, `v12_defect_glb_fail_1280.png`, `v12_defect_glb_fix_1280.png`, `v12_mobile_375.png` 직접 열람 점검 완료(배지·카드·원클릭 보정문·모바일 `0px` 넘침 정상).
+  - 개인정보·로컬 경로 및 금지 외부 툴명 감사: **0건**.
+- 미검증 항목 (`NOT_VERIFIED`):
+  - 실제 게임 엔진(Godot 4 등) 임포트 스크립트에서 보정 지시문 실행 결과 및 대용량(>50MB) 실사 `.glb` 메모리 성능
+  - Edge·Firefox·Safari, 실제 터치 모바일 기기, 원격 GitHub Pages 배포(`main` 병합·푸시 전)
+
+## v1.1 문서 샤딩 · 증거 기반 게이트 · 행별 프레임 연속성 검사 검증 (2026-12-26)
+
+- 작업 브랜치: `feat/v1.1-sharding-gates-continuity` (기준: `feat/v1.0-game-dev-workbench` `f5f112e`, **`main` 병합·푸시 전 로컬 커밋 상태**)
+- 주요 구현:
+  - **문서 샤딩 컴파일러**: `src/core-manifest.js` (`SCHEMA_VERSION = "1.1"`, `1.0` 하위 호환, `sharding: { mode }`, `evidence` per station), `src/core-intent.js` (`compileShardedPrompt()` — 제외 스테이션·실측 절감 `%`·`shard_<stage>_<id>.md`), `src/workbench-ui.js` (`샤딩 모드` / `전체 스펙 모드` 토글·스테이션 프롬프트 연동·절감 `%` 배지·복사/내보내기).
+  - **증거 기반 `VERIFIED` 게이트 & Non-Goal 충돌 감지기**: `src/station-verifiers.js` (`scanNonGoalConflicts()`, `recordEvidence()`, `evaluateVerificationGate()` — AI 결과 JSON 및 스테이션 스펙 입력 양쪽 스캔, `evidence` 0건·충돌 시 `VERIFIED`/`LOCKED` 차단, 사유 입력 기반 `강제 예외 승인(Override)` 감사 기록).
+  - **행별 프레임 연속성 · 발바닥 편차 · 루프 연결 검사**: `src/asset-quality.js` (`CONTINUITY_THRESHOLDS`: 키 `8%` / `footY 3%` / 중심 `12%` / 중복 끝프레임 `1%` / 루프 위치 급점프 `25%`, `analyzeSheetContinuity()`, `buildContinuityFixPrompt()`), `src/asset-processor.js` (이상 셀 전용 빨간 테두리·편차 라벨), `src/diagnostics-ui.js` & `index.html` (전체 폭 `#qa-continuity-box`, 핀포인트 보정 복사, 2단계 증거 기록).
+  - **시각 보정**: `.wb-st-tab` 색상 전환 트랜지션 제거(즉각 전환), `#qa-continuity-box`를 `.qa-sheet-grid-narrow` 하단 전체 폭으로 배치, 루프 급점프 지표를 픽셀 XOR 차이에서 중심·발바닥 위치 이동 거리(`loopPosJumpPct`)로 보정.
+- 검증 결과:
+  - 단위 테스트 (`node tests/run-unit-tests.mjs`): **72 PASS / 0 FAIL / 0 SKIP** *(최종 문서 갱신 후 재실행 결과 기준 — 아래 실행 결과와 동일)*
+  - 브라우저 E2E (`python tests/test-browser-e2e.py`): **64 PASS / 0 FAIL / 0 SKIP** *(외부 HTTP 요청 0건, 콘솔/페이지 오류 0건, 모바일 `375×812` 가로 넘침 `0px`, 금지 외부 툴명 0건)*
+  - 실제 `2000×1125` `8열×5행` JPG 로컬 scratch 시각·수치 검증(저장소 미커밋):
+    - `Row 1`: 키 `0.5%`, `footY 0px(0%)`, 중심 `0.4%`, `loop: ok(pos 0.4%)`
+    - `Row 2`: 키 `1.4%`, `footY 3px(1.3%)`, 중심 `2.2%`, `loop: ok(pos 1.8%)`
+    - `Row 3`: 키 `2.5%`, `footY 2px(0.9%)`, 중심 `5.0%`, `loop: ok(pos 0.6%)`
+    - `Row 4`: 키 `4.0%`, `footY 0px(0%)`, 중심 `7.8%`, `loop: ok(pos 2.4%)`
+    - `Row 5`: 키 `2.4%`, `footY 1px(0.4%)`, 중심 `2.0%`, `loop: ok(pos 2.0%)`
+    - 판정 `PASS` (이상 `0칸`), 모바일 `375×812` 가로 넘침 `0px`.
+  - 합성 `2×4` 결함 시트 시각 점검: `Row 1 Col 3`(`키 16.7%`), `Row 1 Col 4`(`중복루프`), `Row 2 Col 3`(`키 11.1%`)에만 빨간 오버레이와 편차 라벨 정확 표시.
+  - 개인정보·로컬 경로 및 금지 외부 툴명 감사: **0건**.
+- 미검증 항목 (`NOT_VERIFIED`):
+  - Edge·Firefox·Safari 및 실제 터치 모바일 기기 동작
+  - 원격 GitHub Pages 배포(`main` 병합·푸시 전)
+
+## v1.0 전 주기 AI 게임 제작 워크벤치 검증 (2026-12-26)
+
+- 작업 브랜치: `feat/v1.0-game-dev-workbench` (`f5f112e`, 기준: `main` `e636813`, **`main` 병합·푸시 전 로컬 커밋 상태**)
+- 주요 구현:
+  - 공통 커널 5개 평탄 클래식 스크립트 모듈 추가: `src/core-manifest.js`, `src/core-intent.js`, `src/core-persistence.js`, `src/station-verifiers.js`, `src/workbench-ui.js`.
+  - 6단계 스테이션 바(`1 기획/설계` · `2 에셋 제작` · `3 시스템/로직` · `4 레벨/콘텐츠` · `5 QA/밸런스` · `6 빌드/출고`), 저장 상태 배지·`Ctrl+S`·`beforeunload`·15개 체크포인트 순환 보관·덮어쓰기 직전 자동 백업·`QuotaExceededError` 바이너리 제외 폴백 저장 구현.
+- 검증 결과:
+  - 단위 테스트 (`node tests/run-unit-tests.mjs`): **66 PASS / 0 FAIL / 0 SKIP**
+  - 브라우저 E2E (`python tests/test-browser-e2e.py`): **60 PASS / 0 FAIL / 0 SKIP** *(초기 `E2E-27m5` `hydrateIfEnabled` 덮어쓰기 경합 수정 후 재통과)*
+
 ## v0.7 사람-AI 의도 정렬(Intent-Lock · Echo Gate) · 좌표계 계약 · 소켓 스냅 · 피치 보존 검증 (2026-12-26)
 
 - 작업 브랜치: `feat/v0.7-intent-lock-verifier` (기준: `feat/v0.6.3-human-visual-annotations` `4e13f23` — v0.6.2 `9eb9360` + v0.6.3 `4e13f23` 포함)

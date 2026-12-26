@@ -1565,7 +1565,231 @@ def main():
                 )
                 page.set_viewport_size({"width": 1280, "height": 900})
 
-            # Reset prompt tab storage clean before ZIP smoke test
+            # Reset prompt tab storage clean before v1.0 workbench check
+            page.click("#tab-prompt")
+
+            # --- 10e. v1.0 Workbench 6-station, save/checkpoint, verifiers ---
+            station_count = page.locator("#wb-station-nav [role='tab']").count()
+            record("E2E-31 v1.0 Workbench exposes 6 station tabs while keeping 3 asset-studio tabs", station_count == 6 and page.locator(".app-tabs [role='tab']").count() == 3)
+
+            # Switch to Stage 1 Design, mutate project name, verify dirty badge & Ctrl+S
+            page.click("#wb-st-design")
+            page.fill("#wb-d-name", "워크벤치 테스트 프로젝트")
+            dirty_txt = page.locator("#wb-save-status").inner_text()
+            page.keyboard.press("Control+s")
+            page.wait_for_timeout(80)
+            saved_txt = page.locator("#wb-save-status").inner_text()
+            record("E2E-32 v1.0 Dirty badge turns dirty on edit and clears on Ctrl+S", ("저장 안 됨" in dirty_txt) and ("저장됨" in saved_txt), f"dirty={dirty_txt}, saved={saved_txt}")
+
+            # Checkpoint create -> mutate -> restore 100%
+            page.click("#wb-checkpoint-drawer-btn")
+            page.fill("#wb-cp-memo", "테스트 기준점")
+            page.click("#wb-cp-create-btn")
+            page.fill("#wb-d-name", "덮어쓴 이름")
+            page.locator("#wb-cp-list .wb-cp-item button:has-text('복원')").first.click()
+            restored_name = page.input_value("#wb-d-name")
+            record("E2E-33 v1.0 Checkpoint create -> mutate -> restore recovers exact state", restored_name == "워크벤치 테스트 프로젝트", f"restored={restored_name}")
+            page.click("#wb-cp-close-btn")
+
+            # Stage 3 Logic verifier detects orphan state & prob sum error
+            page.click("#wb-st-logic")
+            page.fill("#wb-l-ai-input", '{"initialState":"idle","states":["idle","walk","orphan"],"transitions":[{"from":"idle","to":"walk"}],"dropTable":[{"id":"a","probability":0.4}]}')
+            page.click("#wb-l-verify-btn")
+            l_report = page.locator("#wb-l-report").inner_text()
+            l_fix_vis = page.locator("#wb-l-fix-box").is_visible()
+            record("E2E-34 v1.0 Stage 3 verifier flags orphan state + prob sum and builds diff fix prompt", ("도달 불가" in l_report) and ("확률 합계" in l_report) and l_fix_vis, l_report[:120])
+
+            # Stage 4 World verifier detects isolated zone & unregistered asset ID
+            page.click("#wb-st-world")
+            page.fill("#wb-w-ai-input", '{"startZone":"hub_village","zones":[{"id":"hub_village","exits":[],"spawns":[{"assetId":"unreg_boss","rate":1}]},{"id":"lost_isle","exits":[],"spawns":[]}],"dialogues":{}}')
+            page.click("#wb-w-verify-btn")
+            w_report = page.locator("#wb-w-report").inner_text()
+            record("E2E-35 v1.0 Stage 4 verifier flags isolated zone & unregistered asset ID", ("고립된 존" in w_report) and ("미등록 에셋" in w_report), w_report[:120])
+
+            # Stage 5 QA & Stage 6 Release view render cleanly & mobile 0px overflow
+            page.click("#wb-st-qa")
+            page.click("#wb-q-run-btn")
+            page.click("#wb-st-release")
+            r_warn_vis = page.locator("#wb-r-warn").is_visible()
+            page.set_viewport_size({"width": 375, "height": 812})
+            page.wait_for_timeout(120)
+            wb_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+            page.set_viewport_size({"width": 1280, "height": 900})
+            record("E2E-36 v1.0 Stage 6 warns on unverified stations and mobile has 0px overflow", r_warn_vis and wb_overflow <= 1, f"warn={r_warn_vis}, overflow={wb_overflow}px")
+
+            # --- 10e2. v1.1 Spec Sharding, Evidence Gate / Non-Goal Guard, Continuity ---
+            page.click("#wb-st-design")
+            shard_badge = page.locator("#wb-shard-badge").inner_text()
+            page.click("#wb-shard-mode-full")
+            full_badge = page.locator("#wb-shard-badge").inner_text()
+            page.click("#wb-shard-mode-sharded")
+            record("E2E-37 v1.1 Spec sharding toggle updates savings % badge", ("절감" in shard_badge) and ("전체" in full_badge), f"shard={shard_badge}, full={full_badge}")
+
+            # Evidence Gate blocks VERIFIED without evidence, passes after valid Stage 3 JSON verification
+            page.click("#wb-st-logic")
+            page.select_option("#wb-l-status", "VERIFIED")
+            gate_vis = page.locator("#wb-gate-banner").is_visible()
+            status_after_block = page.input_value("#wb-l-status")
+            page.fill("#wb-l-ai-input", '{"initialState":"idle","states":["idle","walk"],"transitions":[{"from":"idle","to":"walk"}],"dropTable":[{"id":"a","probability":1.0}],"pureLogicOnly":true}')
+            page.click("#wb-l-verify-btn")
+            page.select_option("#wb-l-status", "VERIFIED")
+            status_after_pass = page.input_value("#wb-l-status")
+            record("E2E-38 v1.1 Evidence gate blocks VERIFIED without evidence and passes after verify", gate_vis and status_after_block == "DRAFT" and status_after_pass == "VERIFIED", f"gate={gate_vis}, before={status_after_block}, after={status_after_pass}")
+
+            # Non-Goal conflict warning & block in Stage 4
+            page.click("#wb-st-world")
+            page.fill("#wb-w-ai-input", '{"startZone":"hub_village","zones":[{"id":"hub_village","exits":[],"spawns":[],"note":"멀티플레이 서버 추가"}],"dialogues":{}}')
+            page.click("#wb-w-verify-btn")
+            ng_report = page.locator("#wb-w-report").inner_text()
+            page.select_option("#wb-w-status", "VERIFIED")
+            ng_gate_vis = page.locator("#wb-gate-banner").is_visible()
+            record("E2E-39 v1.1 Non-Goal conflict flags report and blocks VERIFIED", ("Non-Goals" in ng_report) and ng_gate_vis, ng_report[:120])
+
+            # Continuity analyzer on synthetic 2x4 defective sheet in Diagnostics
+            page.click("#wb-st-assets")
+            page.click("#tab-diagnostics")
+            page.evaluate("""() => {
+                const cols = 4, rows = 2, cw = 50, ch = 60, w = cols*cw, h = rows*ch;
+                const c = document.createElement('canvas'); c.width = w; c.height = h;
+                const ctx = c.getContext('2d');
+                for (let r = 0; r < rows; r++) {
+                    for (let col = 0; col < cols; col++) {
+                        const lift = (r === 1 && col === 2) ? -10 : 0;
+                        const sx = (r === 0 && col === 1) ? 2 : (r === 0 && col === 2) ? -2 : (r === 1 && col === 3 ? 1 : 0);
+                        ctx.fillStyle = r === 0 ? '#2878b4' : '#b45a3c';
+                        ctx.fillRect(col*cw + 16 + sx, r*ch + 10 + lift, 18, 43);
+                    }
+                }
+                c.toBlob((blob) => {
+                    const f = new File([blob], 'defect_2x4.png', { type: 'image/png' });
+                    window.CPT.diagnostics.loadFile(f);
+                }, 'image/png');
+            }""")
+            page.wait_for_timeout(450)
+            page.click("#qa-tab-sheet")
+            page.fill("#qa-cols-input", "4")
+            page.fill("#qa-rows-input", "2")
+            page.wait_for_timeout(120)
+            cont_vis = page.locator("#qa-continuity-box").is_visible()
+            cont_badge = page.locator("#qa-continuity-badge").inner_text()
+            cont_fix = page.input_value("#qa-continuity-fix")
+            record("E2E-40 v1.1 Continuity analyzer flags 2x4 lifted footY & duplicate loop with pinpoint prompt", cont_vis and ("이상" in cont_badge) and ("Row 2 Col 3" in cont_fix) and ("Row 1 Col 4" in cont_fix), f"vis={cont_vis}, badge={cont_badge}")
+
+            # --- 10e3. v1.2 Pure JS 3D (.glb/.gltf) 5-pillar contract verifier ---
+            def make_v12_glb(tri_count=4200, min_y=0.0, height=1.72, root_scale=None, node_names=None, clips=None, magic=0x46546C67, chunk0_type=0x4E4F534A):
+                if node_names is None:
+                    node_names = ["Socket_Head", "rarm", "larm", "core", "legs", "shell"]
+                if clips is None:
+                    clips = [("Idle", 1.5), ("Walk", 1.0), ("Run", 0.7), ("Action", 0.8), ("Hit", 0.4)]
+                hw, hd = 0.3, 0.2
+                verts = struct.pack(
+                    "<24f",
+                    -hw, min_y, -hd, hw, min_y, -hd, hw, min_y, hd, -hw, min_y, hd,
+                    -hw, min_y + height, -hd, hw, min_y + height, -hd, hw, min_y + height, hd, -hw, min_y + height, hd,
+                )
+                tris = struct.pack("<36I", 0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 2, 6, 7, 2, 7, 3, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2)
+                bin_bytes = verts + tris
+                accessors = [
+                    {"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3", "min": [-hw, min_y, -hd], "max": [hw, min_y + height, hd]},
+                    {"bufferView": 1, "componentType": 5125, "count": tri_count * 3, "type": "SCALAR"},
+                ]
+                root_node = {"name": "HeroRoot", "mesh": 0, "children": list(range(1, 1 + len(node_names)))}
+                if root_scale is not None:
+                    root_node["scale"] = root_scale
+                nodes = [root_node] + [{"name": nm} for nm in node_names]
+                anims = []
+                for nm, dur in clips:
+                    aidx = len(accessors)
+                    accessors.append({"componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [dur]})
+                    anims.append({"name": nm, "samplers": [{"input": aidx, "output": 0}], "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]})
+                gltf = {
+                    "asset": {"version": "2.0"},
+                    "buffers": [{"byteLength": len(bin_bytes)}],
+                    "bufferViews": [
+                        {"buffer": 0, "byteOffset": 0, "byteLength": len(verts)},
+                        {"buffer": 0, "byteOffset": len(verts), "byteLength": len(tris)},
+                    ],
+                    "accessors": accessors,
+                    "materials": [{"name": "Mat0"}],
+                    "textures": [{"source": 0}],
+                    "images": [{"name": "Tex0", "mimeType": "image/png"}],
+                    "meshes": [{"name": "HeroMesh", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+                    "nodes": nodes,
+                    "scenes": [{"nodes": [0]}],
+                    "scene": 0,
+                    "animations": anims,
+                }
+                jb = json.dumps(gltf).encode("utf-8")
+                jb += b" " * ((4 - (len(jb) % 4)) % 4)
+                total = 12 + 8 + len(jb) + 8 + len(bin_bytes)
+                return struct.pack("<III", magic, 2, total) + struct.pack("<II", len(jb), chunk0_type) + jb + struct.pack("<II", len(bin_bytes), 0x004E4942) + bin_bytes
+
+            glb_valid_path = tmp / "v12_valid.glb"
+            glb_bad_path = tmp / "v12_bad.glb"
+            glb_corrupt_path = tmp / "v12_corrupt.glb"
+            glb_valid_path.write_bytes(make_v12_glb())
+            glb_bad_path.write_bytes(make_v12_glb(
+                tri_count=28400, min_y=0.35, height=2.2, root_scale=[2, 2, 2],
+                node_names=["Socket_Head", "larm", "core", "legs", "shell"],
+                clips=[("Idle", 1.2), ("Run", 0.6), ("Action", 0.8), ("Hit", 0)],
+            ))
+            glb_corrupt_path.write_bytes(make_v12_glb(chunk0_type=0x004E4942))
+
+            # E2E-41: Upload valid .glb on Prompt tab (#file-input) -> auto-switch to Diagnostics 3D & unlock Stage 2 Evidence Gate
+            page.click("#tab-prompt")
+            page.set_input_files("#file-input", str(glb_valid_path))
+            page.wait_for_timeout(260)
+            page.click("#qa-tab-auto")
+            page.wait_for_timeout(120)
+            diag_active = page.evaluate("() => window.CPT.diagnostics.isActiveTab()")
+            c3d_panel_vis = page.is_visible("#qa-3d-contract-panel")
+            c3d_badge = page.inner_text("#qa-3d-contract-badge")
+            c3d_ev = page.evaluate("() => window.CPT.diagnostics.getModel3dEvidence()")
+            page.select_option("#wb-a-status", "VERIFIED")
+            st2_status = page.input_value("#wb-a-status")
+            record(
+                "E2E-41 v1.2 Valid .glb auto-switches to 3D verifier, passes 5 checks, and unlocks Stage 2 VERIFIED gate",
+                diag_active and c3d_panel_vis and ("PASS" in c3d_badge) and c3d_ev["mode"] == "3d-glb" and st2_status == "VERIFIED",
+                f"diag={diag_active}, badge={c3d_badge}, st2={st2_status}",
+            )
+
+            # E2E-42: Defective .glb detects all 4 defects & emits clean 3D fix prompt
+            page.check("#qa-3d-enforce-sockets")
+            page.set_input_files("#diag-file-input", str(glb_bad_path))
+            page.wait_for_timeout(220)
+            bad_badge = page.inner_text("#qa-3d-contract-badge")
+            bad_list_txt = page.inner_text("#qa-3d-contract-list")
+            bad_fix_vis = page.is_visible("#qa-3d-contract-fix-box")
+            bad_fix_txt = page.input_value("#qa-3d-contract-fix-out")
+            bad_forb = [kw for kw in forbidden_kws if kw in bad_fix_txt.lower()]
+            record(
+                "E2E-42 v1.2 Defective .glb catches tri/minY/scale/socket/clip defects & builds clean 3D fix prompt",
+                ("FAIL" in bad_badge)
+                and bad_fix_vis
+                and ("28,400" in bad_list_txt)
+                and ("발바닥 들림" in bad_fix_txt)
+                and ("rarm" in bad_fix_txt)
+                and ("Walk" in bad_fix_txt)
+                and ("Hit" in bad_fix_txt)
+                and len(bad_forb) == 0,
+                f"badge={bad_badge}, forb={bad_forb}",
+            )
+
+            # E2E-44: Mobile 375x812 horizontal overflow == 0px on 3D contract verifier panel
+            page.set_viewport_size({"width": 375, "height": 812})
+            page.wait_for_timeout(150)
+            v12_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+            page.set_viewport_size({"width": 1280, "height": 900})
+            record("E2E-44 v1.2 3D contract verifier mobile viewport (375px) has zero horizontal overflow", v12_overflow <= 1, f"overflow={v12_overflow}px")
+
+            # E2E-43: Corrupt GLB (Chunk 0 != JSON) shows safe error without crashing
+            page.set_input_files("#diag-file-input", str(glb_corrupt_path))
+            page.wait_for_timeout(180)
+            err_txt = page.inner_text("#diag-status")
+            record("E2E-43 v1.2 Corrupt .glb (non-JSON Chunk 0) displays safe error without crashing", "Chunk 0" in err_txt, err_txt)
+
+            # Reset Stage 2 status back to DRAFT & return to prompt tab cleanly
+            page.select_option("#wb-a-status", "DRAFT")
             page.click("#tab-prompt")
 
             # --- 10f. Extracted ZIP smoke test in Korean + space path ---

@@ -726,6 +726,11 @@
 
   function loadFile(file) {
     if (!file) return;
+    if (/\.(glb|gltf)$/i.test(String(file.name || "")) && CPT.tabs && CPT.diagnostics && typeof CPT.diagnostics.loadFile === "function") {
+      CPT.tabs.switchTab("diagnostics");
+      CPT.diagnostics.loadFile(file);
+      return;
+    }
     if (!CPT.imageInspector.isSupportedImageFile(file)) {
       setStatus("PNG, JPEG, WebP 이미지 파일만 넣을 수 있어요.", "error");
       return;

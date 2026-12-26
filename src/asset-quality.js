@@ -2270,8 +2270,306 @@
     };
   }
 
+  var CONTINUITY_THRESHOLDS = {
+    heightDiffPctMax: 8,
+    footYDiffPctMax: 3,
+    centerXDiffPctMax: 12,
+    loopDupDiffPctMax: 1,
+    loopJumpPctMax: 25
+  };
+
+  function isFgPixelWithMask(rgba, idx, bgColor, tol) {
+    var a = rgba[idx + 3];
+    if (a <= 16) return false;
+    if (!bgColor) return true;
+    var dr = rgba[idx] - bgColor[0];
+    var dg = rgba[idx + 1] - bgColor[1];
+    var db = rgba[idx + 2] - bgColor[2];
+    return Math.sqrt(dr * dr + dg * dg + db * db) > tol;
+  }
+
+  function analyzeSheetContinuity(rgba, width, height, options) {
+    var opts = options || {};
+    var cols = Math.max(1, Math.min(16, Math.round(Number(opts.cols) || 1)));
+    var rows = Math.max(1, Math.min(12, Math.round(Number(opts.rows) || 1)));
+    var th = Object.assign({}, CONTINUITY_THRESHOLDS, opts.thresholds || {});
+    var cellW = Math.floor(width / cols);
+    var cellH = Math.floor(height / rows);
+
+    // Detect if opaque solid background needs masking for accurate bbox/footY
+    var hasTransparentCorner =
+      rgba[3] <= 16 ||
+      rgba[((width - 1) * 4) + 3] <= 16 ||
+      rgba[(((height - 1) * width) * 4) + 3] <= 16 ||
+      rgba[(((height - 1) * width + (width - 1)) * 4) + 3] <= 16;
+    var bgColor = null;
+    if (!hasTransparentCorner && width > 2 && height > 2) {
+      var corners = [0, (width - 1) * 4, ((height - 1) * width) * 4, ((height - 1) * width + width - 1) * 4];
+      var sr = 0, sg = 0, sb = 0;
+      for (var ci = 0; ci < 4; ci++) {
+        sr += rgba[corners[ci]];
+        sg += rgba[corners[ci] + 1];
+        sb += rgba[corners[ci] + 2];
+      }
+      bgColor = [Math.round(sr / 4), Math.round(sg / 4), Math.round(sb / 4)];
+    }
+    var bgTol = Number.isFinite(opts.bgTolerance) ? opts.bgTolerance : 28;
+
+    function measureCell(r, c) {
+      var x0 = c * cellW;
+      var y0 = r * cellH;
+      var minX = cellW, minY = cellH, maxX = -1, maxY = -1;
+      var count = 0;
+      for (var ly = 0; ly < cellH; ly++) {
+        var rowOff = (y0 + ly) * width;
+        for (var lx = 0; lx < cellW; lx++) {
+          var idx = (rowOff + x0 + lx) * 4;
+          if (isFgPixelWithMask(rgba, idx, bgColor, bgTol)) {
+            count++;
+            if (lx < minX) minX = lx;
+            if (lx > maxX) maxX = lx;
+            if (ly < minY) minY = ly;
+            if (ly > maxY) maxY = ly;
+          }
+        }
+      }
+      if (count === 0) {
+        return { row: r, col: c, empty: true, bboxH: 0, bboxW: 0, footY: null, centerX: null, cellRect: { x: x0, y: y0, w: cellW, h: cellH } };
+      }
+      return {
+        row: r,
+        col: c,
+        empty: false,
+        bboxH: maxY - minY + 1,
+        bboxW: maxX - minX + 1,
+        footY: maxY,
+        centerX: roundNum((minX + maxX) / 2, 1),
+        cellRect: { x: x0, y: y0, w: cellW, h: cellH }
+      };
+    }
+
+    function cellPixelDiffPct(r, cA, cB) {
+      var xA = cA * cellW;
+      var xB = cB * cellW;
+      var y0 = r * cellH;
+      var diff = 0;
+      var total = 0;
+      for (var ly = 0; ly < cellH; ly++) {
+        var rowOff = (y0 + ly) * width;
+        for (var lx = 0; lx < cellW; lx++) {
+          var iA = (rowOff + xA + lx) * 4;
+          var iB = (rowOff + xB + lx) * 4;
+          var fgA = isFgPixelWithMask(rgba, iA, bgColor, bgTol);
+          var fgB = isFgPixelWithMask(rgba, iB, bgColor, bgTol);
+          if (!fgA && !fgB) continue;
+          total++;
+          if (fgA !== fgB) {
+            diff++;
+          } else {
+            var dSum = Math.abs(rgba[iA] - rgba[iB]) + Math.abs(rgba[iA + 1] - rgba[iB + 1]) + Math.abs(rgba[iA + 2] - rgba[iB + 2]);
+            if (dSum > 36) diff++;
+          }
+        }
+      }
+      if (total === 0) return 0;
+      return roundNum((diff / total) * 100, 2);
+    }
+
+    var rowReports = [];
+    var anomalies = [];
+
+    for (var r = 0; r < rows; r++) {
+      var cells = [];
+      for (var c = 0; c < cols; c++) {
+        cells.push(measureCell(r, c));
+      }
+      var ref = null;
+      for (var fi = 0; fi < cells.length; fi++) {
+        if (!cells[fi].empty) { ref = cells[fi]; break; }
+      }
+
+      var maxHeightDiffPct = 0;
+      var maxFootYDiffPx = 0;
+      var maxFootYDiffPct = 0;
+      var maxCenterXDiffPct = 0;
+      var rowAnomalies = [];
+
+      if (ref) {
+        for (var ci2 = 0; ci2 < cells.length; ci2++) {
+          var cell = cells[ci2];
+          if (cell.empty) continue;
+          var hDiffPct = ref.bboxH > 0 ? roundNum((Math.abs(cell.bboxH - ref.bboxH) / ref.bboxH) * 100, 1) : 0;
+          var footDiffPx = Math.abs(cell.footY - ref.footY);
+          var footDiffSigned = cell.footY - ref.footY; // negative = lifted up
+          var footDiffPct = cellH > 0 ? roundNum((footDiffPx / cellH) * 100, 1) : 0;
+          var cxDiffPct = cellW > 0 ? roundNum((Math.abs(cell.centerX - ref.centerX) / cellW) * 100, 1) : 0;
+
+          cell.heightDiffPct = hDiffPct;
+          cell.footYDiffPx = footDiffSigned;
+          cell.footYDiffPct = footDiffPct;
+          cell.centerXDiffPct = cxDiffPct;
+
+          if (hDiffPct > maxHeightDiffPct) maxHeightDiffPct = hDiffPct;
+          if (footDiffPx > maxFootYDiffPx) maxFootYDiffPx = footDiffPx;
+          if (footDiffPct > maxFootYDiffPct) maxFootYDiffPct = footDiffPct;
+          if (cxDiffPct > maxCenterXDiffPct) maxCenterXDiffPct = cxDiffPct;
+
+          var reasons = [];
+          var shortParts = [];
+          if (hDiffPct > th.heightDiffPctMax) {
+            reasons.push("키 편차 " + hDiffPct + "% (임계 " + th.heightDiffPctMax + "%)");
+            shortParts.push("키 " + hDiffPct + "%");
+          }
+          if (footDiffPct > th.footYDiffPctMax) {
+            var dir = footDiffSigned < 0 ? "들림" : "처짐";
+            reasons.push("발바닥 " + Math.abs(footDiffSigned) + "px " + dir + " (" + footDiffPct + "%)");
+            shortParts.push("발 " + (footDiffSigned < 0 ? "-" : "+") + Math.abs(footDiffSigned) + "px");
+          }
+          if (cxDiffPct > th.centerXDiffPctMax) {
+            reasons.push("수평 중심 편차 " + cxDiffPct + "%");
+            shortParts.push("중심 " + cxDiffPct + "%");
+          }
+
+          if (reasons.length > 0) {
+            var an = {
+              row: r,
+              col: ci2,
+              cellRect: cell.cellRect,
+              reasons: reasons,
+              shortLabel: shortParts[0],
+              detail: "Row " + (r + 1) + " Col " + (ci2 + 1) + " — " + reasons.join(" · ")
+            };
+            rowAnomalies.push(an);
+            anomalies.push(an);
+          }
+        }
+      }
+
+      var loopDiffPct = null;
+      var loopPosJumpPct = null;
+      var loopStatus = "info";
+      if (cols >= 2 && !cells[0].empty && !cells[cols - 1].empty) {
+        loopDiffPct = cellPixelDiffPct(r, 0, cols - 1);
+        var dxNorm = cellW > 0 ? (cells[cols - 1].centerX - cells[0].centerX) / cellW : 0;
+        var dyNorm = cellH > 0 ? (cells[cols - 1].footY - cells[0].footY) / cellH : 0;
+        loopPosJumpPct = roundNum(Math.hypot(dxNorm, dyNorm) * 100, 1);
+        if (loopDiffPct < th.loopDupDiffPctMax) {
+          loopStatus = "dup";
+          var dupAn = {
+            row: r,
+            col: cols - 1,
+            cellRect: cells[cols - 1].cellRect,
+            reasons: ["중복 끝프레임 (첫 프레임과 픽셀 차이 " + loopDiffPct + "%)"],
+            shortLabel: "중복루프",
+            detail: "Row " + (r + 1) + " Col " + cols + " — 첫 프레임(Col 1)과 거의 동일(차이 " + loopDiffPct + "%)"
+          };
+          rowAnomalies.push(dupAn);
+          anomalies.push(dupAn);
+        } else if (loopPosJumpPct > th.loopJumpPctMax) {
+          loopStatus = "jump";
+          var jumpAn = {
+            row: r,
+            col: cols - 1,
+            cellRect: cells[cols - 1].cellRect,
+            reasons: ["루프 끝→시작 위치 급점프 " + loopPosJumpPct + "% (임계 " + th.loopJumpPctMax + "%)"],
+            shortLabel: "루프점프",
+            detail: "Row " + (r + 1) + " Col " + cols + " — 첫 프레임(Col 1) 대비 위치 급점프(" + loopPosJumpPct + "%)"
+          };
+          rowAnomalies.push(jumpAn);
+          anomalies.push(jumpAn);
+        } else {
+          loopStatus = "ok";
+        }
+      }
+
+      rowReports.push({
+        row: r,
+        cellCount: cols,
+        nonEmptyCount: cells.filter(function (x) { return !x.empty; }).length,
+        refHeight: ref ? ref.bboxH : 0,
+        refFootY: ref ? ref.footY : null,
+        maxHeightDiffPct: maxHeightDiffPct,
+        maxFootYDiffPx: maxFootYDiffPx,
+        maxFootYDiffPct: maxFootYDiffPct,
+        maxCenterXDiffPct: maxCenterXDiffPct,
+        loopDiffPct: loopDiffPct,
+        loopPosJumpPct: loopPosJumpPct,
+        loopStatus: loopStatus,
+        anomalyCount: rowAnomalies.length,
+        cells: cells
+      });
+    }
+
+    // Merge duplicate anomalies on same (row, col)
+    var mergedMap = {};
+    var mergedAnomalies = [];
+    anomalies.forEach(function (a) {
+      var key = a.row + ":" + a.col;
+      if (!mergedMap[key]) {
+        mergedMap[key] = {
+          row: a.row,
+          col: a.col,
+          cellRect: a.cellRect,
+          reasons: a.reasons.slice(),
+          shortLabel: a.shortLabel,
+          detail: a.detail
+        };
+        mergedAnomalies.push(mergedMap[key]);
+      } else {
+        a.reasons.forEach(function (rs) { mergedMap[key].reasons.push(rs); });
+        mergedMap[key].detail = "Row " + (a.row + 1) + " Col " + (a.col + 1) + " — " + mergedMap[key].reasons.join(" · ");
+      }
+    });
+
+    return {
+      cols: cols,
+      rows: rows,
+      cellW: cellW,
+      cellH: cellH,
+      usedColorMask: Boolean(bgColor),
+      thresholds: th,
+      rowReports: rowReports,
+      anomalies: mergedAnomalies,
+      status: mergedAnomalies.length > 0 ? "WARN" : "PASS"
+    };
+  }
+
+  function buildContinuityFixPrompt(continuityReport, assetFilename, lockCtx) {
+    var rep = continuityReport || { anomalies: [], cols: 1, rows: 1 };
+    var fname = String(assetFilename || "sprite_sheet.png").split(/[\\/]/).pop() || "sprite_sheet.png";
+    var list = Array.isArray(rep.anomalies) ? rep.anomalies : [];
+    var ctx = lockCtx || {};
+
+    var lines = [
+      "[의도 잠금 헤더 · Intent-Lock]",
+      "- 대상 파일: " + fname + " (" + (rep.cols || 1) + "열 × " + (rep.rows || 1) + "행 시트)",
+      "- 차원 / 기준: 2D 스프라이트 시트 / 행별 첫 프레임 (Col 1) 기준",
+      "- 절대 금지: 정상 프레임 및 전체 시트를 다시 그리지 마세요."
+    ];
+    if (ctx.characterRole === "customizable") {
+      lines.push("- 캐릭터 유형: 장비·복장 교체형 (기본 몸체 유지)");
+    }
+    lines.push(
+      "",
+      "[실행 전 복창 게이트 · Echo-Before-Execute]",
+      "보정 시작 전 아래 3줄을 먼저 복창하세요: (1) 수정 대상 셀 좌표만 변경, (2) 정상 셀 픽셀 보존, (3) 기준 행 첫 프레임의 발바닥선·키 일치.",
+      "",
+      "[이상 프레임 핀포인트 보정 요청]"
+    );
+    if (list.length === 0) {
+      lines.push("- 검출된 이상 프레임 셀이 없습니다. 모든 행의 연속성이 임계치 이내입니다.");
+    } else {
+      list.forEach(function (a, i) {
+        lines.push((i + 1) + ". " + a.detail);
+      });
+      lines.push("", "위 목록에 표기된 셀 좌표만 핀포인트 보정해 같은 해상도·격자(" + rep.cols + "×" + rep.rows + ")로 다시 출력하세요.");
+    }
+    return lines.join("\n");
+  }
+
   return {
     AI_METRICS_REQUEST_PROMPT: AI_METRICS_REQUEST_PROMPT,
+    CONTINUITY_THRESHOLDS: CONTINUITY_THRESHOLDS,
     buildAiMetricsRequestPrompt: buildAiMetricsRequestPrompt,
     HUMAN_PART_PRESETS: HUMAN_PART_PRESETS,
     HUMAN_JOINT_PRESETS: HUMAN_JOINT_PRESETS,
@@ -2293,6 +2591,8 @@
     buildDiscrepancyFixPrompt: buildDiscrepancyFixPrompt,
     suggestSheetGrid: suggestSheetGrid,
     detectSpriteSheetGrid: detectSpriteSheetGrid,
-    analyzeSpriteSheet: analyzeSpriteSheet
+    analyzeSpriteSheet: analyzeSpriteSheet,
+    analyzeSheetContinuity: analyzeSheetContinuity,
+    buildContinuityFixPrompt: buildContinuityFixPrompt
   };
 });

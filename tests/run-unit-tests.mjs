@@ -14,6 +14,10 @@ const assetProcessor = require("../src/asset-processor.js");
 const assetHandoff = require("../src/asset-handoff.js");
 const assetQuality = require("../src/asset-quality.js");
 const model3dInspector = require("../src/model3d-inspector.js");
+const coreManifest = require("../src/core-manifest.js");
+const coreIntent = require("../src/core-intent.js");
+const corePersistence = require("../src/core-persistence.js");
+const stationVerifiers = require("../src/station-verifiers.js");
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1770,4 +1774,593 @@ test("v0.7 nearest-opaque-pixel snap warns on floating socket and injects snap J
   assert.match(fixPrompt, /"rarm":\[0\.35,0\.5\]/);
   assert.match(fixPrompt, /3줄로 복창/);
   assert.doesNotMatch(fixPrompt, FORBIDDEN_TOOL_RE);
+});
+
+// --- v1.0 Game Dev Workbench Tests ---
+
+test("v1.0 project.json export/import round-trip preserves all 6 stations and rejects malformed JSON", () => {
+  const proj = coreManifest.createDefaultProject();
+  proj.meta.name = "폐허 탐사 프로토타입";
+  proj.meta.dimension = "3d";
+  proj.meta.engine = "godot4";
+  proj.stationStatus.design = "VERIFIED";
+  proj.stations.assets.registry.push({ id: "ruins_pillar", label: "폐허 기둥", category: "prop_tile", animKeys: [] });
+  proj.stations.qa.maxHitchMs = 14.2;
+
+  const json = coreManifest.exportProjectJson(proj);
+  const res = coreManifest.importProjectJson(json);
+  assert.equal(res.ok, true);
+  assert.equal(res.project.meta.name, "폐허 탐사 프로토타입");
+  assert.equal(res.project.meta.engine, "godot4");
+  assert.equal(res.project.meta.dimension, "3d");
+  assert.equal(res.project.stationStatus.design, "VERIFIED");
+  assert.ok(res.project.stations.assets.registry.some((r) => r.id === "ruins_pillar"));
+  assert.equal(res.project.stations.qa.maxHitchMs, 14.2);
+
+  assert.equal(coreManifest.importProjectJson("{bad json").ok, false);
+  assert.equal(coreManifest.importProjectJson("[]").ok, false);
+});
+
+test("v1.0 Intent-Lock Header & Echo-Before-Execute inject cleanly into all lifecycle prompts", () => {
+  const proj = coreManifest.createDefaultProject();
+  const bundle = stationVerifiers.buildReleaseBundle(proj);
+  const prompts = [
+    coreIntent.buildDesignPrompt(proj),
+    coreIntent.buildLogicPrompt(proj),
+    coreIntent.buildWorldPrompt(proj),
+    coreIntent.buildQaFixPrompt(proj, { issues: [{ severity: "warn", message: "테스트 이슈" }] }),
+    coreIntent.buildReleasePrompt(proj, bundle)
+  ];
+  for (const p of prompts) {
+    assert.match(p, /\[INTENT-LOCK HEADER — 절대 변경 금지\]/);
+    assert.match(p, /\[실행 전 복창 게이트 \(Echo-Before-Execute\)\]/);
+    assert.doesNotMatch(p, FORBIDDEN_TOOL_RE);
+  }
+});
+
+test("v1.0 verifiers catch Design contradiction, Logic orphan/prob sum/impure, World isolated/unregistered/dialogue, and QA cross-checks", () => {
+  const proj = coreManifest.createDefaultProject();
+
+  // Stage 1 contradiction: 3d + canvas2d
+  const dRep = stationVerifiers.verifyDesignJson({
+    projectName: "Test", genre: "Action", dimension: "3d", engine: "canvas2d", coreLoop: "loop", entities: ["hero"], nonGoals: ["none"]
+  }, proj);
+  assert.equal(dRep.ok, false);
+  assert.ok(dRep.issues.some((i) => i.code === "DIM_ENGINE_CONFLICT"));
+
+  // Stage 3: orphan state + negative formula + prob sum error + DOM usage
+  const lRep = stationVerifiers.verifyLogicJson({
+    initialState: "idle",
+    states: ["idle", "walk", "ghost_state"],
+    transitions: [{ from: "idle", to: "walk" }],
+    formulas: [{ name: "dmg", min: -5, max: 10 }],
+    dropTable: [{ id: "a", probability: 0.4 }, { id: "b", probability: 0.2 }],
+    usesDomOrRenderer: true
+  });
+  assert.equal(lRep.ok, false);
+  assert.ok(lRep.issues.some((i) => i.code === "ORPHAN_STATE"));
+  assert.ok(lRep.issues.some((i) => i.code === "NEGATIVE_FORMULA"));
+  assert.ok(lRep.issues.some((i) => i.code === "PROB_SUM_ERROR"));
+  assert.ok(lRep.issues.some((i) => i.code === "IMPURE_LOGIC"));
+
+  // Stage 4: isolated zone + unregistered asset ID + missing dialogue transition key
+  const wRep = stationVerifiers.verifyWorldJson({
+    startZone: "hub_village",
+    zones: [
+      { id: "hub_village", exits: ["forest_gate"], spawns: [{ assetId: "missing_dragon", rate: 1 }] },
+      { id: "forest_gate", exits: [], spawns: [{ assetId: "slime_enemy", rate: 1 }] },
+      { id: "secret_island", exits: [], spawns: [] }
+    ],
+    dialogues: {
+      dlg_start: { text: "안녕", next: "dlg_missing" }
+    }
+  }, proj);
+  assert.equal(wRep.ok, false);
+  assert.ok(wRep.issues.some((i) => i.code === "ISOLATED_ZONE"));
+  assert.ok(wRep.issues.some((i) => i.code === "UNREGISTERED_ASSET"));
+  assert.ok(wRep.issues.some((i) => i.code === "MISSING_DIALOGUE_KEY"));
+
+  // Stage 5: cross-stage integrity finds missing anim key & world issues
+  proj.stations.logic.fsmStates = ["idle", "glide_unregistered"];
+  proj.stations.world.aiResultText = JSON.stringify({
+    startZone: "hub_village",
+    zones: [{ id: "hub_village", exits: [], spawns: [{ assetId: "ghost_npc", rate: 1 }] }]
+  });
+  const qRep = stationVerifiers.verifyCrossStageIntegrity(proj);
+  assert.equal(qRep.ok, false);
+  assert.ok(qRep.issues.some((i) => i.code === "MISSING_ANIM_KEY"));
+  assert.ok(qRep.issues.some((i) => i.code === "WORLD_UNREGISTERED_ASSET"));
+
+  // Stage 6: release bundle includes ONLY VERIFIED/LOCKED
+  proj.stationStatus.design = "VERIFIED";
+  proj.stationStatus.assets = "LOCKED";
+  proj.stationStatus.logic = "DRAFT";
+  const bundle = stationVerifiers.buildReleaseBundle(proj);
+  assert.deepEqual(bundle.includedStations, ["design", "assets"]);
+  assert.ok(bundle.unverifiedStations.includes("logic"));
+  assert.equal(bundle.hasWarnings, true);
+});
+
+test("v1.0 persistence handles dirty flags, 15-slot checkpoints, restore, auto-backup, and QuotaExceeded binary stripping", () => {
+  const mem = makeMemoryStorage(false);
+  const pm = corePersistence.createPersistenceManager({
+    storage: mem,
+    isAutoSaveEnabled: () => true,
+    debounceMs: 50
+  });
+
+  const proj = coreManifest.createDefaultProject();
+  proj.meta.name = "원본 상태";
+  pm.markDirty(proj);
+  assert.equal(pm.isDirty(), true);
+
+  pm.saveNow(proj, false);
+  assert.equal(pm.isDirty(), false);
+  assert.ok(pm.getLastSavedAt() > 0);
+
+  // Create checkpoint -> mutate -> restore 100%
+  const cp = pm.createCheckpoint(proj, "초기 설계");
+  proj.meta.name = "변경된 상태";
+  proj.stationStatus.logic = "VERIFIED";
+  pm.createAutoBackupBeforeOverwrite(proj, "파일 불러오기");
+  assert.equal(pm.listCheckpoints().length, 2);
+
+  const restored = pm.restoreCheckpoint(cp.id);
+  assert.equal(restored.meta.name, "원본 상태");
+  assert.equal(restored.stationStatus.logic, "DRAFT");
+
+  // 15-slot circular limit
+  for (let i = 0; i < 20; i++) {
+    pm.createCheckpoint(proj, `snap_${i}`);
+  }
+  assert.equal(pm.listCheckpoints().length, 15);
+  assert.equal(pm.listCheckpoints()[0].memo, "snap_19");
+
+  // QuotaExceededError strips data:image/ binaries without crashing
+  const tinyStore = makeMemoryStorage(true, 2600);
+  const pmQuota = corePersistence.createPersistenceManager({
+    storage: tinyStore,
+    isAutoSaveEnabled: () => true,
+    debounceMs: 10
+  });
+  const bigProj = coreManifest.createDefaultProject();
+  bigProj.stations.assets.studioSnapshot = {
+    previewUrl: "data:image/png;base64," + "A".repeat(4000),
+    activeMode: "walk"
+  };
+  const saveRes = pmQuota.saveNow(bigProj, true);
+  assert.equal(saveRes.ok, true);
+  assert.equal(saveRes.stripped, true);
+  assert.equal(pmQuota.getQuotaWarning(), true);
+  const loaded = pmQuota.loadFromStorage();
+  assert.equal(loaded.stations.assets.studioSnapshot.previewUrl, "");
+  assert.equal(loaded.stations.assets.studioSnapshot.activeMode, "walk");
+});
+
+// --- v1.1 Spec Sharding, Evidence Gate / Non-Goal Guard, Frame Continuity Tests ---
+
+test("v1.1 schema v1.1 backward-compatibly imports v1.0 project.json with default sharding & evidence", () => {
+  const v10 = coreManifest.createDefaultProject();
+  v10.schemaVersion = "1.0";
+  delete v10.sharding;
+  delete v10.evidence;
+  const imported = coreManifest.importProjectJson(JSON.stringify(v10));
+  assert.equal(imported.ok, true);
+  assert.equal(imported.project.schemaVersion, coreManifest.SCHEMA_VERSION);
+  assert.equal(imported.project.sharding.mode, "sharded");
+  assert.deepEqual(imported.project.evidence.design, []);
+  assert.deepEqual(imported.project.evidence.assets, []);
+});
+
+test("v1.1 spec sharding compiler excludes unrelated stations, computes exact savings %, and builds shard filename", () => {
+  const proj = coreManifest.createDefaultProject();
+  proj.stations.world.spawnSummary = "EXTRA_WORLD_DATA ".repeat(60);
+  proj.stations.logic.formulas = "EXTRA_LOGIC_FORMULA ".repeat(40);
+
+  const shard = coreIntent.compileShardedPrompt(proj, {
+    stationId: "design",
+    entityId: "player_hero",
+    mode: "sharded"
+  });
+  assert.equal(shard.mode, "sharded");
+  assert.ok(shard.savedPercent > 40, `expected >40% savings, got ${shard.savedPercent}%`);
+  assert.equal(shard.savedChars, shard.fullChars - shard.shardChars);
+  assert.equal(shard.shardFilename, "shard_design_player_hero.md");
+  assert.ok(!shard.promptText.includes("EXTRA_WORLD_DATA"));
+  assert.ok(!shard.promptText.includes("EXTRA_LOGIC_FORMULA"));
+  assert.ok(shard.excludedStations.includes("world"));
+  assert.ok(shard.excludedStations.includes("logic"));
+  assert.doesNotMatch(shard.promptText, FORBIDDEN_TOOL_RE);
+
+  const full = coreIntent.compileShardedPrompt(proj, { stationId: "design", mode: "full" });
+  assert.equal(full.savedPercent, 0);
+  assert.ok(full.promptText.includes("EXTRA_WORLD_DATA"));
+});
+
+test("v1.1 evidence gate blocks VERIFIED without evidence, passes after recording, and supports explicit override", () => {
+  const proj = coreManifest.createDefaultProject();
+  const blocked = stationVerifiers.evaluateVerificationGate(proj, "logic", {});
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.reasons.some((r) => r.includes("증거")));
+
+  const overridden = stationVerifiers.evaluateVerificationGate(proj, "logic", { overrideReason: "수동 검증 완료" });
+  assert.equal(overridden.allowed, true);
+  assert.equal(overridden.overridden, true);
+
+  stationVerifiers.recordEvidence(proj, "logic", { type: "logic_verify", summary: "3단계 검증 PASS", result: "PASS" });
+  const passed = stationVerifiers.evaluateVerificationGate(proj, "logic", {});
+  assert.equal(passed.allowed, true);
+  assert.equal(passed.overridden, false);
+  assert.equal(passed.passEvidenceCount, 1);
+});
+
+test("v1.1 Non-Goal conflict detector scans pasted JSON and blocks VERIFIED on violations", () => {
+  const proj = coreManifest.createDefaultProject();
+  proj.stations.design.nonGoals = ["멀티플레이 서버 구현 제외", "과금 상점 제외"];
+  proj.stations.world.aiResultText = JSON.stringify({
+    startZone: "hub_village",
+    zones: [{ id: "hub_village", exits: [], note: "여기에 멀티플레이 서버와 과금 상점 NPC 배치" }]
+  });
+  stationVerifiers.recordEvidence(proj, "world", { type: "world_verify", summary: "월드 PASS", result: "PASS" });
+
+  const scan = stationVerifiers.scanNonGoalConflicts(proj.stations.world.aiResultText, proj.stations.design.nonGoals);
+  assert.equal(scan.ok, false);
+  assert.ok(scan.conflicts.some((c) => c.keyword.includes("멀티플레이")));
+  assert.ok(scan.conflicts.some((c) => c.keyword.includes("과금")));
+
+  const gate = stationVerifiers.evaluateVerificationGate(proj, "world", {});
+  assert.equal(gate.allowed, false);
+  assert.ok(gate.reasons.some((r) => r.includes("Non-Goals")));
+
+  // Also detects Non-Goal conflict inside station SPEC inputs (even without pasted AI JSON)
+  const specProj = coreManifest.createDefaultProject();
+  specProj.stations.design.nonGoals = ["멀티플레이 서버 구현 제외"];
+  specProj.stations.world.spawnSummary = "여기에 멀티플레이 서버 로비 스폰";
+  specProj.stations.world.aiResultText = "";
+  stationVerifiers.recordEvidence(specProj, "world", { type: "world_verify", summary: "월드 PASS", result: "PASS" });
+  const specGate = stationVerifiers.evaluateVerificationGate(specProj, "world", {});
+  assert.equal(specGate.allowed, false);
+  assert.ok(specGate.conflicts.some((c) => c.path === "world.spec"));
+});
+
+test("v1.1 analyzeSheetContinuity flags positional loop jump (>25%) as anomaly while normal pose shift stays ok", () => {
+  const cols = 4;
+  const rows = 2;
+  const cellW = 60;
+  const cellH = 60;
+  const w = cols * cellW;
+  const h = rows * cellH;
+  const buf = makeRgbaBuffer(w, h, (x, y) => {
+    const col = Math.floor(x / cellW);
+    const row = Math.floor(y / cellH);
+    const lx = x % cellW;
+    const ly = y % cellH;
+    // Row 0: normal animation (col 3 shifts horizontally by 3px = 5% < 25%, arm pixel differs >1%)
+    if (row === 0) {
+      const sx = col === 3 ? 3 : 0;
+      const arm = col === 3 ? (lx >= 36 && lx <= 42 && ly >= 20 && ly <= 32) : false;
+      const body = lx >= 20 + sx && lx <= 35 + sx && ly >= 10 && ly <= 50;
+      return (body || arm) ? [50, 140, 110, 255] : [0, 0, 0, 0];
+    }
+    // Row 1: col 3 teleports horizontally by +20px (33.3% > 25%) -> loopStatus === "jump" anomaly!
+    const sx = col === 3 ? 20 : 0;
+    const body = lx >= 10 + sx && lx <= 25 + sx && ly >= 10 && ly <= 50;
+    return body ? [180, 90, 60, 255] : [0, 0, 0, 0];
+  });
+  const rep = assetQuality.analyzeSheetContinuity(buf, w, h, { cols, rows });
+  assert.equal(rep.rowReports[0].loopStatus, "ok");
+  assert.equal(rep.rowReports[1].loopStatus, "jump");
+  assert.ok(rep.rowReports[1].loopPosJumpPct > 25);
+  const jumpAn = rep.anomalies.find((a) => a.row === 1 && a.col === 3);
+  assert.ok(jumpAn && jumpAn.reasons.some((r) => r.includes("위치 급점프")));
+});
+
+test("v1.1 analyzeSheetContinuity detects lifted footY (+10px) and duplicate end frame on synthetic 2x4 sheet", () => {
+  const cols = 4;
+  const rows = 2;
+  const cellW = 50;
+  const cellH = 60;
+  const w = cols * cellW;
+  const h = rows * cellH;
+
+  const buf = makeRgbaBuffer(w, h, (x, y) => {
+    const col = Math.floor(x / cellW);
+    const row = Math.floor(y / cellH);
+    const lx = x % cellW;
+    const ly = y % cellH;
+
+    // Row 0: cols 0 and 3 are IDENTICAL (duplicate loop end frame); cols 1 and 2 shift slightly
+    if (row === 0) {
+      const shiftX = (col === 1) ? 2 : (col === 2) ? -2 : 0;
+      const inBody = lx >= 16 + shiftX && lx <= 33 + shiftX && ly >= 10 && ly <= 52;
+      return inBody ? [40, 120, 180, 255] : [0, 0, 0, 0];
+    }
+
+    // Row 1: col 2 is lifted UP by 10px (footY 42 vs ref 52 -> 16.7% > 3% threshold)
+    const liftY = (col === 2) ? -10 : 0;
+    const shiftX = (col === 3) ? 1 : 0; // make loop non-duplicate on row 1
+    const inBody = lx >= 16 + shiftX && lx <= 33 + shiftX && ly >= 10 + liftY && ly <= 52 + liftY;
+    return inBody ? [180, 90, 60, 255] : [0, 0, 0, 0];
+  });
+
+  const rep = assetQuality.analyzeSheetContinuity(buf, w, h, { cols, rows });
+  assert.equal(rep.status, "WARN");
+  // Row 0 Col 3 (0-indexed) should be flagged as duplicate loop end frame
+  const dup = rep.anomalies.find((a) => a.row === 0 && a.col === 3);
+  assert.ok(dup, `expected duplicate loop anomaly on (0,3), got ${JSON.stringify(rep.anomalies)}`);
+  assert.ok(dup.reasons.some((r) => r.includes("중복 끝프레임")));
+  // Row 1 Col 2 (0-indexed) should be flagged for footY lift 10px
+  const lifted = rep.anomalies.find((a) => a.row === 1 && a.col === 2);
+  assert.ok(lifted, `expected footY anomaly on (1,2), got ${JSON.stringify(rep.anomalies)}`);
+  assert.ok(lifted.reasons.some((r) => r.includes("10px")));
+
+  const fix = assetQuality.buildContinuityFixPrompt(rep, "hero_2x4.png", { characterRole: "fixed" });
+  assert.match(fix, /Row 2 Col 3/);
+  assert.match(fix, /Row 1 Col 4/);
+  assert.match(fix, /전체 시트를 다시 그리지 마세요/);
+  assert.doesNotMatch(fix, FORBIDDEN_TOOL_RE);
+});
+
+// --- v1.2 Pure JS 3D (.glb/.gltf) Reverse-Verifier Tests ---
+
+function makeV12Glb(opts = {}) {
+  const minY = opts.minY ?? 0;
+  const height = opts.height ?? 1.72;
+  const width = opts.width ?? 0.6;
+  const depth = opts.depth ?? 0.4;
+  const triangleCount = opts.triangleCount ?? 4200;
+  const indexCount = triangleCount * 3;
+  const rootScale = opts.rootScale ?? null;
+  const rootRotation = opts.rootRotation ?? null;
+  const nodeNames = opts.nodeNames ?? ["Socket_Head", "rarm", "larm", "core", "legs", "shell"];
+  const jointNames = opts.jointNames ?? [];
+  const animationClips = opts.animationClips ?? [
+    { name: "Idle", duration: 1.5 },
+    { name: "Walk", duration: 1.0 },
+    { name: "Run", duration: 0.7 },
+    { name: "Action", duration: 0.8 },
+    { name: "Hit", duration: 0.4 }
+  ];
+  const materialCount = opts.materialCount ?? 1;
+  const textureCount = opts.textureCount ?? 1;
+  const chunk0Type = opts.chunk0Type ?? 0x4e4f534a; // "JSON"
+  const magic = opts.magic ?? 0x46546c67; // "glTF"
+  const version = opts.version ?? 2;
+
+  const accessors = [
+    {
+      bufferView: 0,
+      componentType: 5126,
+      count: 8,
+      type: "VEC3",
+      min: [-width / 2, minY, -depth / 2],
+      max: [width / 2, minY + height, depth / 2]
+    },
+    {
+      bufferView: 1,
+      componentType: 5125,
+      count: indexCount,
+      type: "SCALAR"
+    }
+  ];
+
+  const nodes = [];
+  const rootNode = { name: "HeroRoot", mesh: 0, children: [] };
+  if (rootScale) rootNode.scale = rootScale;
+  if (rootRotation) rootNode.rotation = rootRotation;
+  nodes.push(rootNode);
+
+  for (const nm of nodeNames) {
+    const idx = nodes.length;
+    nodes.push({ name: nm });
+    rootNode.children.push(idx);
+  }
+  const jointIndices = [];
+  for (const jn of jointNames) {
+    const idx = nodes.length;
+    nodes.push({ name: jn });
+    jointIndices.push(idx);
+    rootNode.children.push(idx);
+  }
+
+  const animations = animationClips.map((cl, i) => {
+    const accIdx = accessors.length;
+    accessors.push({
+      componentType: 5126,
+      count: 2,
+      type: "SCALAR",
+      min: [0],
+      max: [cl.duration]
+    });
+    return {
+      name: cl.name,
+      samplers: [{ input: accIdx, output: 0 }],
+      channels: [{ sampler: 0, target: { node: 0, path: "translation" } }]
+    };
+  });
+
+  // Only include 8 vertex floats + 36 index bytes in binary buffer for tiny fast synthetic test
+  const hw = width / 2, hd = depth / 2;
+  const verts = new Float32Array([
+    -hw, minY, -hd, hw, minY, -hd, hw, minY, hd, -hw, minY, hd,
+    -hw, minY + height, -hd, hw, minY + height, -hd, hw, minY + height, hd, -hw, minY + height, hd
+  ]);
+  const tris = new Uint32Array([
+    0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
+    0, 4, 5, 0, 5, 1, 2, 6, 7, 2, 7, 3,
+    0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2
+  ]);
+  const binLen = verts.byteLength + tris.byteLength;
+  const gltf = {
+    asset: { version: "2.0" },
+    buffers: [{ byteLength: binLen }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: verts.byteLength },
+      { buffer: 0, byteOffset: verts.byteLength, byteLength: tris.byteLength }
+    ],
+    accessors,
+    materials: Array.from({ length: materialCount }, (_, i) => ({ name: `Mat_${i}` })),
+    textures: Array.from({ length: textureCount }, (_, i) => ({ source: i })),
+    images: Array.from({ length: textureCount }, (_, i) => ({ name: `Tex_${i}`, mimeType: "image/png" })),
+    meshes: [{ name: "HeroMesh", primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    skins: jointIndices.length > 0 ? [{ joints: jointIndices }] : [],
+    nodes,
+    scenes: [{ nodes: [0] }],
+    scene: 0,
+    animations
+  };
+
+  let jsonBytes = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPad = (4 - (jsonBytes.byteLength % 4)) % 4;
+  const jsonPadded = new Uint8Array(jsonBytes.byteLength + jsonPad);
+  jsonPadded.fill(0x20);
+  jsonPadded.set(jsonBytes);
+
+  const totalLen = 12 + 8 + jsonPadded.byteLength + 8 + binLen;
+  const ab = new ArrayBuffer(totalLen);
+  const view = new DataView(ab);
+  view.setUint32(0, magic, true);
+  view.setUint32(4, version, true);
+  view.setUint32(8, totalLen, true);
+  view.setUint32(12, jsonPadded.byteLength, true);
+  view.setUint32(16, chunk0Type, true);
+  new Uint8Array(ab, 20, jsonPadded.byteLength).set(jsonPadded);
+  const binOff = 20 + jsonPadded.byteLength;
+  view.setUint32(binOff, binLen, true);
+  view.setUint32(binOff + 4, 0x004e4942, true);
+  new Uint8Array(ab, binOff + 8, verts.byteLength).set(new Uint8Array(verts.buffer));
+  new Uint8Array(ab, binOff + 8 + verts.byteLength, tris.byteLength).set(new Uint8Array(tris.buffer));
+  return ab;
+}
+
+test("v1.2 valid synthetic .glb passes all 5 contract checks and unlocks Stage 2 Evidence Gate", () => {
+  const ab = makeV12Glb({
+    triangleCount: 4200,
+    minY: 0,
+    height: 1.72,
+    nodeNames: ["Socket_Head", "socket-rarm", "larm_socket", "Bip01_Core", "legs", "shell"],
+    animationClips: [
+      { name: "Idle", duration: 1.6 },
+      { name: "Walk", duration: 1.0 },
+      { name: "Run", duration: 0.7 },
+      { name: "Action", duration: 0.9 },
+      { name: "Hit", duration: 0.4 }
+    ]
+  });
+  const parsed = model3dInspector.parseModelFileData(ab, "hero_valid.glb");
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.triangleCount, 4200);
+  assert.equal(parsed.animationClips.length, 5);
+  assert.equal(parsed.rootTransforms.hasUnappliedScale, false);
+
+  const cRep = model3dInspector.verifyModel3dContract(parsed, {
+    triBudget: 15000,
+    characterRole: "customizable",
+    enforceSockets: true
+  });
+  assert.equal(cRep.status, "PASS", JSON.stringify(cRep.issues));
+  assert.equal(cRep.checks.length, 5);
+  assert.equal(cRep.errorCount, 0);
+  assert.equal(cRep.warnCount, 0);
+
+  const ev = model3dInspector.build3dEvidenceObject(cRep);
+  assert.equal(ev.mode, "3d-glb");
+  assert.equal(ev.result, "PASS");
+  assert.equal(ev.measured.minY, 0);
+  assert.equal(ev.measured.height, 1.72);
+
+  const proj = coreManifest.createDefaultProject();
+  stationVerifiers.recordEvidence(proj, "assets", ev);
+  assert.equal(proj.evidence.assets[0].mode, "3d-glb");
+  const gate = stationVerifiers.evaluateVerificationGate(proj, "assets", {});
+  assert.equal(gate.allowed, true);
+  assert.equal(gate.passEvidenceCount, 1);
+});
+
+test("v1.2 defective synthetic .glb detects all 4+ defects and emits clean 3D fix prompt", () => {
+  const ab = makeV12Glb({
+    triangleCount: 28400,
+    minY: 0.35,
+    height: 2.3,
+    rootScale: [2, 2, 2],
+    nodeNames: ["Socket_Head", "larm", "core", "legs", "shell"], // missing rarm
+    animationClips: [
+      { name: "Idle", duration: 1.2 },
+      { name: "Run", duration: 0.6 },
+      { name: "Action", duration: 0.8 },
+      { name: "Hit", duration: 0 } // zero-duration clip & missing Walk
+    ]
+  });
+  const parsed = model3dInspector.parseModelFileData(ab, "hero_bad.glb");
+  assert.equal(parsed.ok, true);
+  // World-space minY after rootScale=[2,2,2] is 0.7m, height is 4.6m (both clearly out of spec!)
+  const cRep = model3dInspector.verifyModel3dContract(parsed, {
+    triBudget: 15000,
+    characterRole: "customizable",
+    enforceSockets: true
+  });
+  assert.equal(cRep.status, "FAIL");
+  assert.equal(cRep.ok, false);
+  const byId = (id) => cRep.checks.find((c) => c.id === id);
+  assert.equal(byId("poly_material").status, "fail");
+  assert.equal(byId("ground_scale_root").status, "fail");
+  assert.equal(byId("sockets").status, "fail");
+  assert.equal(byId("animations").status, "fail");
+  assert.ok(cRep.summaryMeta.missingSockets.includes("rarm"));
+  assert.ok(cRep.summaryMeta.missingClips.includes("Walk"));
+  assert.ok(cRep.summaryMeta.zeroDurationClips.includes("Hit"));
+  assert.equal(cRep.summaryMeta.rootUnappliedScale, true);
+
+  const fixPrompt = model3dInspector.build3dContractFixPrompt(cRep, coreManifest.createDefaultProject());
+  assert.match(fixPrompt, /28,400 > 예산 15,000/);
+  assert.match(fixPrompt, /발바닥 들림/);
+  assert.match(fixPrompt, /미적용 스케일/);
+  assert.match(fixPrompt, /rarm/);
+  assert.match(fixPrompt, /Walk/);
+  assert.match(fixPrompt, /Hit/);
+  assert.doesNotMatch(fixPrompt, FORBIDDEN_TOOL_RE);
+});
+
+test("v1.2 corrupt GLB binaries (bad magic, version 1, non-JSON Chunk 0, truncated) fail safely", () => {
+  const badMagic = makeV12Glb({ magic: 0xdeadbeef });
+  assert.equal(model3dInspector.parseModelFileData(badMagic, "bad_magic.glb").ok, false);
+
+  const badVer = makeV12Glb({ version: 1 });
+  assert.equal(model3dInspector.parseModelFileData(badVer, "bad_ver.glb").ok, false);
+
+  const badChunk0 = makeV12Glb({ chunk0Type: 0x004e4942 });
+  const c0Res = model3dInspector.parseModelFileData(badChunk0, "bad_chunk0.glb");
+  assert.equal(c0Res.ok, false);
+  assert.match(c0Res.error, /Chunk 0/);
+
+  const truncated = makeV12Glb().slice(0, 24);
+  assert.equal(model3dInspector.parseModelFileData(truncated, "trunc.glb").ok, false);
+});
+
+test("v1.2 project.json & checkpoint preserve verifier3d config/evidence and strip ArrayBuffer binaries", () => {
+  const proj = coreManifest.createDefaultProject();
+  assert.equal(proj.schemaVersion, "1.2");
+  proj.stations.assets.verifier3d.config.triBudget = 5000;
+  proj.stations.assets.verifier3d.config.enforceSockets = true;
+  proj.stations.assets.verifier3d.lastEvidence = {
+    mode: "3d-glb",
+    result: "PASS",
+    filename: "mob.glb",
+    rawBin: new Uint8Array([1, 2, 3, 4]).buffer
+  };
+  const exported = coreManifest.exportProjectJson(proj);
+  const reimp = coreManifest.importProjectJson(exported);
+  assert.equal(reimp.ok, true);
+  assert.equal(reimp.project.stations.assets.verifier3d.config.triBudget, 5000);
+  assert.equal(reimp.project.stations.assets.verifier3d.config.enforceSockets, true);
+  assert.equal(reimp.project.stations.assets.verifier3d.lastEvidence.rawBin, null);
+
+  // Backward compatibility: v1.0 & v1.1 imports succeed cleanly
+  const v11 = coreManifest.createDefaultProject();
+  v11.schemaVersion = "1.1";
+  delete v11.stations.assets.verifier3d;
+  const r11 = coreManifest.importProjectJson(JSON.stringify(v11));
+  assert.equal(r11.ok, true);
+  assert.equal(r11.project.schemaVersion, "1.2");
+  assert.equal(r11.project.stations.assets.verifier3d.config.triBudget, 15000);
 });

@@ -956,6 +956,21 @@
     ctx.lineWidth = 1.5;
     ctx.strokeRect(dx + 0.5, ry + 0.5, Math.max(0, drawW - 1), Math.max(0, cellH - 1));
 
+    // Anomaly cell red borders & deviation tags (v1.1 continuity overlay)
+    var anomalies = Array.isArray(grid.anomalyCells) ? grid.anomalyCells : [];
+    for (var ai = 0; ai < anomalies.length; ai++) {
+      var an = anomalies[ai];
+      if (!an) continue;
+      var ax = dx + an.col * cellW;
+      var ay = dy + an.row * cellH;
+      ctx.fillStyle = "rgba(225, 29, 72, 0.14)";
+      ctx.fillRect(ax + 1, ay + 1, Math.max(0, cellW - 2), Math.max(0, cellH - 2));
+      ctx.strokeStyle = "#e11d48";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(ax + 1, ay + 1, Math.max(0, cellW - 2), Math.max(0, cellH - 2));
+      drawTagLabel(ctx, an.shortLabel || "이상", ax + 1, ay + 2, "rgba(225, 29, 72, 0.94)", "#ffffff", cw, ch);
+    }
+
     // Active cell highlight
     var cx = dx + frameIndex * cellW;
     ctx.strokeStyle = "#f97316";
