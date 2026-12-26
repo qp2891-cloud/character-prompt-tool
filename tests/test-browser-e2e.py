@@ -724,6 +724,158 @@ def main():
                 )
                 page.set_viewport_size({"width": 1280, "height": 900})
 
+            # --- 10e2. v0.4 Free Asset Handoff Execution Prompt Generator E2E Tests ---
+            # Sync project context from prompt tab first
+            page.click("#tab-prompt")
+            page.click("#project-details > summary")
+            page.fill("#ctx-viewpoint", "측면")
+            page.fill("#ctx-slots", "6개 신체 슬롯")
+            page.fill("#ctx-equipment", "오른팔 커터, 머리 바이저")
+            page.click("#tab-processor")
+            page.wait_for_selector("#proc-handoff-panel:not([hidden])")
+
+            # 1) 2D sprite sheet pipeline live sync + option changes
+            ho_2d_init = page.input_value("#handoff-output")
+            page.click("#ho-2d-eng-phaser")
+            page.click("#ho-2d-act-action")
+            page.click("#ho-2d-fr-8")
+            ho_2d_updated = page.input_value("#handoff-output")
+            record(
+                "E2E-27g v0.4 2D sprite handoff syncs filename/project context & updates live",
+                ("asset_sprite_128_pixel_64.png" in ho_2d_init)
+                and ("Phaser" in ho_2d_updated)
+                and ("공격·채집(Action)" in ho_2d_updated)
+                and ("3행 × 8열" in ho_2d_updated)
+                and ("측면" in ho_2d_updated)
+                and ("오른팔 커터" in ho_2d_updated),
+            )
+
+            # 2) Local TRELLIS.2 + Mixamo/AccuRIG 3D pixelated pipeline
+            page.click("#handoff-pipe-3d")
+            page.click("#ho-3d-eng-godot4")
+            page.click("#ho-3d-rig-accurig")
+            page.click("#ho-3d-mot-zombie")
+            page.click("#ho-3d-px-retro")
+            ho_3d = page.input_value("#handoff-output")
+            record(
+                "E2E-27h v0.4 3D pixelated handoff switches engine, rigger, motions, & pixel level live",
+                ("TRELLIS.2(MIT)" in ho_3d)
+                and ("AccuRIG (무료)" in ho_3d)
+                and ("AnimationPlayer" in ho_3d)
+                and ("Zombie Walk" in ho_3d)
+                and ("pixelSize 4~6" in ho_3d)
+                and ("BoneAttachment3D" in ho_3d)
+                and ("최대 프레임 멈춤(ms)" in ho_3d),
+            )
+
+            # 3) 6-slot free equipment pipeline + head slot Face-First auto rule
+            page.click("#handoff-pipe-equip")
+            page.click("#ho-eq-slot-head")
+            head_note_vis = page.is_visible("#handoff-head-note")
+            ho_head = page.input_value("#handoff-output")
+            page.click("#ho-eq-slot-rarm")
+            page.click("#ho-eq-method-2d")
+            head_note_after = page.is_visible("#handoff-head-note")
+            ho_arm = page.input_value("#handoff-output")
+            record(
+                "E2E-27i v0.4 6-slot equipment toggles head Face-First rule and 2D overlay mode",
+                head_note_vis
+                and ("Face-First" in ho_head)
+                and ("얼굴 가림 금지" in ho_head)
+                and (not head_note_after)
+                and ("오른팔(rarm)" in ho_arm)
+                and ("2D 오버레이 스프라이트 (.png)" in ho_arm)
+                and ("Face-First" not in ho_arm),
+            )
+
+            # Switch back to head slot with 3D socket for nice screenshot & copy test
+            page.click("#ho-eq-slot-head")
+            page.click("#ho-eq-method-3d")
+
+            # 4) Copy button success and denied fallback
+            page.evaluate(
+                """() => {
+                    window.__CPT_TEST_HOOKS__ = {};
+                    Object.defineProperty(navigator, 'clipboard', {
+                        configurable: true,
+                        value: {
+                            writeText: (t) => {
+                                window.__lastHandoffCopied = t;
+                                return Promise.resolve();
+                            }
+                        }
+                    });
+                }"""
+            )
+            page.click("#handoff-copy-btn")
+            page.wait_for_timeout(120)
+            copy_ok_fb = page.inner_text("#handoff-copy-feedback")
+            copied_len = page.evaluate("() => (window.__lastHandoffCopied || '').length")
+
+            page.evaluate(
+                """() => {
+                    window.__CPT_TEST_HOOKS__ = { forceClipboardDeny: true };
+                    Object.defineProperty(navigator, 'clipboard', {
+                        configurable: true,
+                        value: { writeText: () => Promise.reject(new Error('Denied')) }
+                    });
+                    document.execCommand = () => false;
+                }"""
+            )
+            page.click("#handoff-copy-btn")
+            page.wait_for_timeout(120)
+            copy_deny_fb = page.inner_text("#handoff-copy-feedback")
+            record(
+                "E2E-27j v0.4 Handoff copy button handles success and clipboard-denial fallback honestly",
+                ("복사했어요" in copy_ok_fb)
+                and copied_len > 100
+                and ("Ctrl+C" in copy_deny_fb)
+                and ("복사했어요" not in copy_deny_fb),
+                f"ok={copy_ok_fb!r}, len={copied_len}, deny={copy_deny_fb!r}",
+            )
+
+            # 5) Zero paid tool names anywhere in visible DOM or any generated handoff prompt
+            proc_body = page.inner_text("body")
+            page.click("#tab-prompt")
+            prompt_body = page.inner_text("body")
+            page.click("#tab-processor")
+            paid_hits = []
+            for label, txt in [
+                ("prompt_dom", prompt_body),
+                ("proc_dom", proc_body),
+                ("ho_2d", ho_2d_updated),
+                ("ho_3d", ho_3d),
+                ("ho_head", ho_head),
+                ("ho_arm", ho_arm),
+            ]:
+                for kw in ("meshy", "tripo", "rodin", "pixellab"):
+                    if kw in txt.lower():
+                        paid_hits.append(f"{label}:{kw}")
+            record(
+                "E2E-27k v0.4 Zero paid tool names across both tabs DOM and all handoff prompts",
+                len(paid_hits) == 0,
+                f"paid_hits={paid_hits}",
+            )
+
+            # 6) Desktop & mobile screenshots of handoff panel + zero horizontal overflow on 375x812
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.locator("#proc-handoff-panel").scroll_into_view_if_needed()
+                page.wait_for_timeout(120)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v04_handoff_desktop_1280.png"), full_page=False)
+                page.set_viewport_size({"width": 375, "height": 812})
+                page.locator("#proc-handoff-panel").scroll_into_view_if_needed()
+                page.wait_for_timeout(120)
+                ho_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                page.screenshot(path=str(SCREENSHOT_DIR / "v04_handoff_mobile_375.png"), full_page=False)
+                record(
+                    "E2E-27l v0.4 Handoff mobile viewport (375px) has zero horizontal overflow",
+                    ho_overflow <= 1,
+                    f"overflow={ho_overflow}px",
+                )
+                page.set_viewport_size({"width": 1280, "height": 900})
+
             # Reset prompt tab storage clean before ZIP smoke test
             page.click("#tab-prompt")
 

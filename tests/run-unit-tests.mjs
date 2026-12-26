@@ -11,6 +11,13 @@ const rules = require("../src/rules.js");
 const assembler = require("../src/assembler.js");
 const storageMod = require("../src/storage.js");
 const assetProcessor = require("../src/asset-processor.js");
+const assetHandoff = require("../src/asset-handoff.js");
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT = path.resolve(__dirname, "..");
 
 function makeMemoryStorage(throwOnLarge = false, maxBytes = 0) {
   const data = new Map();
@@ -375,7 +382,7 @@ test("v0.2 3D front A-pose: text-only generates orthographic symmetric A-pose ru
   assert.equal(plan.intent, "pose_3d_front");
   assert.equal(assembled.ready, true);
   assert.equal(assembled.requiredAttachmentCount, 0);
-  assert.match(assembled.promptText, /TRELLIS\.2.*Meshy.*Mixamo/);
+  assert.match(assembled.promptText, /TRELLIS\.2.*Mixamo.*AccuRIG/);
   assert.match(assembled.promptText, /직교\(Orthographic\)/);
   assert.match(assembled.promptText, /대칭 A-포즈/);
   assert.match(assembled.promptText, /약 40°/);
@@ -660,4 +667,228 @@ test("v0.3.1 progressive downscale steps never shrink >2x and support 512x512 sp
   assert.equal(sprite512.canvasW, 512);
   assert.equal(sprite512.canvasH, 512);
   assert.equal(sprite512.dy + sprite512.drawH, 512);
+});
+
+// --- v0.4 Free Asset Handoff Execution Prompt Tests ---
+
+test("v0.4 2D sprite sheet handoff reflects filename, engine, multi-actions, frames, and project context", () => {
+  const res = assetHandoff.buildHandoffPrompt(
+    {
+      pipeline: "sprite_2d",
+      engine2d: "phaser",
+      actions2d: ["idle", "walk", "action"],
+      frames2d: 8
+    },
+    {
+      filename: "asset_sprite_128_pixel_64.png",
+      outputWidth: 128,
+      outputHeight: 128,
+      preset: "sprite_2d",
+      spriteSize: 128,
+      pixelateEnabled: true,
+      pixelHeight: 64,
+      savePixelated: true
+    },
+    {
+      viewpoint: "측면",
+      slotCount: "6개 신체 슬롯",
+      equipmentNote: "오른팔 커터 C:\\Users\\secret\\cutter.png"
+    }
+  );
+
+  assert.equal(res.pipeline, "sprite_2d");
+  assert.equal(res.isHeadSlot, false);
+  assert.match(res.promptText, /asset_sprite_128_pixel_64\.png/);
+  assert.match(res.promptText, /128×128px/);
+  assert.match(res.promptText, /픽셀화 저장 \(64px\)/);
+  assert.match(res.promptText, /Phaser/);
+  assert.match(res.promptText, /대기\(Idle\), 걷기\(Walk\), 공격·채집\(Action\)/);
+  assert.match(res.promptText, /3행 × 8열/);
+  assert.match(res.promptText, /Step A · 무료 대화형 AI용/);
+  assert.match(res.promptText, /100% 고정/);
+  assert.match(res.promptText, /균일 격자/);
+  assert.match(res.promptText, /Step B · 안티그래비티\/코딩 에이전트용/);
+  assert.match(res.promptText, /발바닥 중앙\(Bottom-Center\)/);
+  assert.match(res.promptText, /sprite\.json/);
+  assert.match(res.promptText, /상태 머신/);
+  assert.match(res.promptText, /측면/);
+  assert.match(res.promptText, /오른팔 커터/);
+  assert.doesNotMatch(res.promptText, /C:\\Users\\secret/);
+  assert.match(res.promptText, /로컬 경로 제외/);
+  assert.equal(assetHandoff.containsPaidTools(res.promptText), false);
+
+  const gRes = assetHandoff.buildHandoffPrompt({ pipeline: "sprite_2d", engine2d: "godot4", actions2d: ["idle"], frames2d: 4 }, {}, {});
+  assert.match(gRes.promptText, /AnimatedSprite2D/);
+  const tRes = assetHandoff.buildHandoffPrompt({ pipeline: "sprite_2d", engine2d: "threejs", actions2d: ["hit"], frames2d: 6 }, {}, {});
+  assert.match(tRes.promptText, /TextureLoader/);
+});
+
+test("v0.4 local TRELLIS.2 + Mixamo/AccuRIG 3D pixelated handoff reflects engine, rigger, motions, pixel level, and 6-slot sockets", () => {
+  const resThree = assetHandoff.buildHandoffPrompt(
+    {
+      pipeline: "trellis_3d",
+      engine3d: "threejs",
+      rigger3d: "mixamo",
+      motions3d: ["idle", "zombie_walk", "attack_cut"],
+      pixelLevel3d: "hd2d"
+    },
+    {
+      filename: "asset_trellis_1024.png",
+      outputWidth: 1024,
+      outputHeight: 1024,
+      preset: "trellis_1024",
+      pixelateEnabled: false
+    },
+    { slotCount: "6개 신체 슬롯", equipmentNote: "등 EV팩" }
+  );
+
+  assert.equal(resThree.pipeline, "trellis_3d");
+  assert.match(resThree.promptText, /asset_trellis_1024\.png/);
+  assert.match(resThree.promptText, /TRELLIS\.2\(MIT\)/);
+  assert.match(resThree.promptText, /Mixamo \(무료\)/);
+  assert.match(resThree.promptText, /Idle, Zombie Walk, Attack\/Cut/);
+  assert.match(resThree.promptText, /GLTFLoader/);
+  assert.match(resThree.promptText, /AnimationMixer/);
+  assert.match(resThree.promptText, /RenderPixelatedPass/);
+  assert.match(resThree.promptText, /pixelSize 2~3/);
+  assert.match(resThree.promptText, /bone\.add/);
+  assert.match(resThree.promptText, /최대 프레임 멈춤\(ms\)/);
+  assert.match(resThree.promptText, /별도 작업 브랜치/);
+  assert.match(resThree.promptText, /등 EV팩/);
+  assert.equal(assetHandoff.containsPaidTools(resThree.promptText), false);
+
+  const resGodot = assetHandoff.buildHandoffPrompt(
+    {
+      pipeline: "trellis_3d",
+      engine3d: "godot4",
+      rigger3d: "accurig",
+      motions3d: ["walk", "run"],
+      pixelLevel3d: "retro"
+    },
+    { filename: "asset_sprite_256.png", outputWidth: 256, outputHeight: 256, preset: "sprite_2d", spriteSize: 256 },
+    {}
+  );
+  assert.match(resGodot.promptText, /AccuRIG \(무료\)/);
+  assert.match(resGodot.promptText, /AnimationPlayer/);
+  assert.match(resGodot.promptText, /BoneAttachment3D/);
+  assert.match(resGodot.promptText, /pixelSize 4~6/);
+  assert.match(resGodot.promptText, /1024×1024 투명 PNG/);
+
+  const resOff = assetHandoff.buildHandoffPrompt(
+    { pipeline: "trellis_3d", engine3d: "threejs", rigger3d: "mixamo", motions3d: ["idle"], pixelLevel3d: "off" },
+    {},
+    {}
+  );
+  assert.match(resOff.promptText, /끄기\(OFF\)/);
+});
+
+test("v0.4 6-slot free equipment handoff auto-includes Face-First rule strictly on head slot", () => {
+  const headRes = assetHandoff.buildHandoffPrompt(
+    { pipeline: "equip_6slot", equipSlot: "head", equipMethod: "3d_socket", engineEquip: "threejs" },
+    { filename: "asset_trellis_1024.png", outputWidth: 1024, outputHeight: 1024, preset: "trellis_1024" },
+    { slotCount: "6개 신체 슬롯", equipmentNote: "머리 바이저" }
+  );
+  assert.equal(headRes.isHeadSlot, true);
+  assert.match(headRes.promptText, /머리\(head\)/);
+  assert.match(headRes.promptText, /Face-First/);
+  assert.match(headRes.promptText, /얼굴 가림 금지/);
+  assert.match(headRes.promptText, /착용\/해제 UI 토글/);
+  assert.match(headRes.promptText, /착용 전후 스크린샷/);
+  assert.match(headRes.promptText, /bone\.add/);
+
+  const armRes = assetHandoff.buildHandoffPrompt(
+    { pipeline: "equip_6slot", equipSlot: "rarm", equipMethod: "2d_overlay", engineEquip: "godot4" },
+    { filename: "asset_sprite_128.png", outputWidth: 128, outputHeight: 128, preset: "sprite_2d", spriteSize: 128 },
+    {}
+  );
+  assert.equal(armRes.isHeadSlot, false);
+  assert.match(armRes.promptText, /오른팔\(rarm\)/);
+  assert.match(armRes.promptText, /2D 오버레이 스프라이트 \(\.png\)/);
+  assert.doesNotMatch(armRes.promptText, /Face-First/);
+  assert.match(armRes.promptText, /착용\/해제 UI 토글/);
+
+  const godot3dRes = assetHandoff.buildHandoffPrompt(
+    { pipeline: "equip_6slot", equipSlot: "core", equipMethod: "3d_socket", engineEquip: "godot4" },
+    {},
+    {}
+  );
+  assert.equal(godot3dRes.isHeadSlot, false);
+  assert.match(godot3dRes.promptText, /BoneAttachment3D/);
+  assert.match(godot3dRes.promptText, /TRELLIS\.2\(MIT\)/);
+});
+
+test("v0.4 exhaustive paid-tool audit: zero Meshy/Tripo/Rodin/PixelLab across all prompts and UI source files", () => {
+  const paidRe = /\b(?:Meshy|Tripo|Rodin|PixelLab)\b/i;
+
+  // 1. All handoff pipeline combinations
+  for (const e2 of assetHandoff.ENGINES_2D) {
+    for (const fr of assetHandoff.FRAMES_2D) {
+      const r = assetHandoff.buildHandoffPrompt(
+        { pipeline: "sprite_2d", engine2d: e2.id, actions2d: assetHandoff.ACTIONS_2D.map((a) => a.id), frames2d: fr },
+        {},
+        {}
+      );
+      assert.doesNotMatch(r.promptText, paidRe);
+      assert.doesNotMatch(r.summary, paidRe);
+    }
+  }
+  for (const e3 of assetHandoff.ENGINES_3D) {
+    for (const rig of assetHandoff.RIGGERS_3D) {
+      for (const px of assetHandoff.PIXEL_LEVELS_3D) {
+        const r = assetHandoff.buildHandoffPrompt(
+          { pipeline: "trellis_3d", engine3d: e3.id, rigger3d: rig.id, motions3d: assetHandoff.MOTIONS_3D.map((m) => m.id), pixelLevel3d: px.id },
+          {},
+          {}
+        );
+        assert.doesNotMatch(r.promptText, paidRe);
+        assert.doesNotMatch(r.summary, paidRe);
+      }
+    }
+  }
+  for (const slot of assetHandoff.EQUIP_SLOTS) {
+    for (const method of assetHandoff.EQUIP_METHODS) {
+      for (const ee of assetHandoff.ENGINES_EQUIP) {
+        const r = assetHandoff.buildHandoffPrompt(
+          { pipeline: "equip_6slot", equipSlot: slot.id, equipMethod: method.id, engineEquip: ee.id },
+          {},
+          {}
+        );
+        assert.doesNotMatch(r.promptText, paidRe);
+        assert.doesNotMatch(r.summary, paidRe);
+      }
+    }
+  }
+
+  // 2. All assembler prompt modes
+  const modes = [
+    ["하얀 로봇", "auto"],
+    ["하얀 로봇", "idle"],
+    ["하얀 로봇", "walk"],
+    ["머리만 은색으로", "local_edit"],
+    ["게임에서만 허벅지가 잘려", "game_diagnosis"],
+    ["다방향 6슬롯 제작법 비교해 줘", "method_advice"],
+    ["은색 로봇", "pose_3d_front"],
+    ["", "pose_3d_multiview"],
+    ["오른팔 커터", "standalone_equip"]
+  ];
+  for (const [text, mode] of modes) {
+    const store = stateMod.createStore();
+    if (mode !== "standalone_equip" && mode !== "pose_3d_multiview" && mode !== "pose_3d_front") {
+      store.addAsset(makeFakeAsset());
+    }
+    const { assembled } = runPrompt(store, text, mode);
+    assert.doesNotMatch(assembled.promptText, paidRe, `Paid tool leaked in mode=${mode}`);
+    assert.doesNotMatch(assembled.summary, paidRe, `Paid tool leaked in summary mode=${mode}`);
+  }
+
+  // 3. index.html and all src/*.js (excluding only PAID_TOOL_RE definition itself in asset-handoff.js)
+  const indexHtml = fs.readFileSync(path.join(PROJECT_ROOT, "index.html"), "utf8");
+  assert.doesNotMatch(indexHtml, paidRe, "Paid tool found in index.html");
+  for (const name of fs.readdirSync(path.join(PROJECT_ROOT, "src")).filter((f) => f.endsWith(".js"))) {
+    const content = fs.readFileSync(path.join(PROJECT_ROOT, "src", name), "utf8");
+    const sanitized = name === "asset-handoff.js"
+      ? content.replace(/var PAID_TOOL_RE = .*?;/, "")
+      : content;
+    assert.doesNotMatch(sanitized, paidRe, `Paid tool found in src/${name}`);
+  }
 });

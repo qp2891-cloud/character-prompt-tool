@@ -445,6 +445,9 @@
     if (CPT.processor && typeof CPT.processor.syncPullPromptButton === "function") {
       CPT.processor.syncPullPromptButton();
     }
+    if (CPT.processor && typeof CPT.processor.syncHandoff === "function") {
+      CPT.processor.syncHandoff();
+    }
 
     var activeMode = snapshot.activeMode || "auto";
     if (el.actAuto) {

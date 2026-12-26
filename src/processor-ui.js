@@ -7,6 +7,7 @@
   }
 
   var AP = CPT.assetProcessor;
+  var AH = CPT.assetHandoff || null;
 
   var el = {
     tabPrompt: document.getElementById("tab-prompt"),
@@ -66,7 +67,57 @@
 
     downloadBtn: document.getElementById("proc-download-btn"),
     downloadName: document.getElementById("proc-download-name"),
-    downloadFeedback: document.getElementById("proc-download-feedback")
+    downloadFeedback: document.getElementById("proc-download-feedback"),
+
+    handoffPanel: document.getElementById("proc-handoff-panel"),
+    handoffPipe2d: document.getElementById("handoff-pipe-2d"),
+    handoffPipe3d: document.getElementById("handoff-pipe-3d"),
+    handoffPipeEquip: document.getElementById("handoff-pipe-equip"),
+    handoffContextStrip: document.getElementById("handoff-context-strip"),
+    handoffOpts2d: document.getElementById("handoff-opts-2d"),
+    handoffOpts3d: document.getElementById("handoff-opts-3d"),
+    handoffOptsEquip: document.getElementById("handoff-opts-equip"),
+    handoffHeadNote: document.getElementById("handoff-head-note"),
+    handoffSummary: document.getElementById("handoff-summary"),
+    handoffCopyBtn: document.getElementById("handoff-copy-btn"),
+    handoffCopyFeedback: document.getElementById("handoff-copy-feedback"),
+    handoffOutput: document.getElementById("handoff-output"),
+
+    ho2dEngThreejs: document.getElementById("ho-2d-eng-threejs"),
+    ho2dEngGodot4: document.getElementById("ho-2d-eng-godot4"),
+    ho2dEngPhaser: document.getElementById("ho-2d-eng-phaser"),
+    ho2dActIdle: document.getElementById("ho-2d-act-idle"),
+    ho2dActWalk: document.getElementById("ho-2d-act-walk"),
+    ho2dActRun: document.getElementById("ho-2d-act-run"),
+    ho2dActAction: document.getElementById("ho-2d-act-action"),
+    ho2dActHit: document.getElementById("ho-2d-act-hit"),
+    ho2dFr4: document.getElementById("ho-2d-fr-4"),
+    ho2dFr6: document.getElementById("ho-2d-fr-6"),
+    ho2dFr8: document.getElementById("ho-2d-fr-8"),
+
+    ho3dEngThreejs: document.getElementById("ho-3d-eng-threejs"),
+    ho3dEngGodot4: document.getElementById("ho-3d-eng-godot4"),
+    ho3dRigMixamo: document.getElementById("ho-3d-rig-mixamo"),
+    ho3dRigAccurig: document.getElementById("ho-3d-rig-accurig"),
+    ho3dMotIdle: document.getElementById("ho-3d-mot-idle"),
+    ho3dMotWalk: document.getElementById("ho-3d-mot-walk"),
+    ho3dMotRun: document.getElementById("ho-3d-mot-run"),
+    ho3dMotZombie: document.getElementById("ho-3d-mot-zombie"),
+    ho3dMotAttack: document.getElementById("ho-3d-mot-attack"),
+    ho3dPxHd2d: document.getElementById("ho-3d-px-hd2d"),
+    ho3dPxRetro: document.getElementById("ho-3d-px-retro"),
+    ho3dPxOff: document.getElementById("ho-3d-px-off"),
+
+    hoEqSlotHead: document.getElementById("ho-eq-slot-head"),
+    hoEqSlotRarm: document.getElementById("ho-eq-slot-rarm"),
+    hoEqSlotLarm: document.getElementById("ho-eq-slot-larm"),
+    hoEqSlotCore: document.getElementById("ho-eq-slot-core"),
+    hoEqSlotLegs: document.getElementById("ho-eq-slot-legs"),
+    hoEqSlotShell: document.getElementById("ho-eq-slot-shell"),
+    hoEqMethod3d: document.getElementById("ho-eq-method-3d"),
+    hoEqMethod2d: document.getElementById("ho-eq-method-2d"),
+    hoEqEngThreejs: document.getElementById("ho-eq-eng-threejs"),
+    hoEqEngGodot4: document.getElementById("ho-eq-eng-godot4")
   };
 
   if (!el.tabPrompt || !el.tabProcessor || !el.previewCanvas) {
@@ -96,7 +147,9 @@
     scalePercent: 100,
     eyedropperMode: false,
     lastResult: null,
-    lastPreviewRect: { dx: 0, dy: 0, drawW: 0, drawH: 0 }
+    lastPreviewRect: { dx: 0, dy: 0, drawW: 0, drawH: 0 },
+    handoff: AH ? AH.getDefaultHandoffOptions() : null,
+    lastHandoffResult: null
   };
 
   var loadSeq = 0;
@@ -118,6 +171,168 @@
     if (!el.downloadFeedback) return;
     el.downloadFeedback.textContent = text || "";
     el.downloadFeedback.className = "copy-feedback" + (kind ? " is-" + kind : "");
+  }
+
+  function setHandoffCopyFeedback(text, kind) {
+    if (!el.handoffCopyFeedback) return;
+    el.handoffCopyFeedback.textContent = text || "";
+    el.handoffCopyFeedback.className = "copy-feedback" + (kind ? " is-" + kind : "");
+  }
+
+  function readProjectContext() {
+    if (!CPT.app || typeof CPT.app.getState !== "function") return {};
+    var snap = CPT.app.getState();
+    return snap && snap.projectContext ? snap.projectContext : {};
+  }
+
+  function buildProcessorInfoForHandoff() {
+    return {
+      hasSource: Boolean(state.sourceCanvas),
+      filename: AP.buildOutputFilename(state),
+      outputWidth: state.lastResult ? state.lastResult.width : 0,
+      outputHeight: state.lastResult ? state.lastResult.height : 0,
+      preset: state.preset,
+      spriteSize: state.spriteSize,
+      align: state.align,
+      pixelateEnabled: state.pixelateEnabled,
+      pixelHeight: state.pixelHeight,
+      savePixelated: state.savePixelated
+    };
+  }
+
+  function setToggleBtn(btn, active) {
+    if (!btn) return;
+    btn.classList.toggle("is-active", Boolean(active));
+    btn.setAttribute("aria-pressed", String(Boolean(active)));
+  }
+
+  function toggleMulti(list, id) {
+    var idx = list.indexOf(id);
+    if (idx !== -1) {
+      if (list.length <= 1) return list.slice();
+      return list.slice(0, idx).concat(list.slice(idx + 1));
+    }
+    return list.concat([id]);
+  }
+
+  function renderHandoff() {
+    if (!AH || !state.handoff || !el.handoffOutput) return;
+    var ho = state.handoff;
+
+    setToggleBtn(el.handoffPipe2d, ho.pipeline === "sprite_2d");
+    setToggleBtn(el.handoffPipe3d, ho.pipeline === "trellis_3d");
+    setToggleBtn(el.handoffPipeEquip, ho.pipeline === "equip_6slot");
+
+    if (el.handoffOpts2d) el.handoffOpts2d.hidden = ho.pipeline !== "sprite_2d";
+    if (el.handoffOpts3d) el.handoffOpts3d.hidden = ho.pipeline !== "trellis_3d";
+    if (el.handoffOptsEquip) el.handoffOptsEquip.hidden = ho.pipeline !== "equip_6slot";
+
+    // 2D options
+    setToggleBtn(el.ho2dEngThreejs, ho.engine2d === "threejs");
+    setToggleBtn(el.ho2dEngGodot4, ho.engine2d === "godot4");
+    setToggleBtn(el.ho2dEngPhaser, ho.engine2d === "phaser");
+    setToggleBtn(el.ho2dActIdle, ho.actions2d.indexOf("idle") !== -1);
+    setToggleBtn(el.ho2dActWalk, ho.actions2d.indexOf("walk") !== -1);
+    setToggleBtn(el.ho2dActRun, ho.actions2d.indexOf("run") !== -1);
+    setToggleBtn(el.ho2dActAction, ho.actions2d.indexOf("action") !== -1);
+    setToggleBtn(el.ho2dActHit, ho.actions2d.indexOf("hit") !== -1);
+    setToggleBtn(el.ho2dFr4, ho.frames2d === 4);
+    setToggleBtn(el.ho2dFr6, ho.frames2d === 6);
+    setToggleBtn(el.ho2dFr8, ho.frames2d === 8);
+
+    // 3D options
+    setToggleBtn(el.ho3dEngThreejs, ho.engine3d === "threejs");
+    setToggleBtn(el.ho3dEngGodot4, ho.engine3d === "godot4");
+    setToggleBtn(el.ho3dRigMixamo, ho.rigger3d === "mixamo");
+    setToggleBtn(el.ho3dRigAccurig, ho.rigger3d === "accurig");
+    setToggleBtn(el.ho3dMotIdle, ho.motions3d.indexOf("idle") !== -1);
+    setToggleBtn(el.ho3dMotWalk, ho.motions3d.indexOf("walk") !== -1);
+    setToggleBtn(el.ho3dMotRun, ho.motions3d.indexOf("run") !== -1);
+    setToggleBtn(el.ho3dMotZombie, ho.motions3d.indexOf("zombie_walk") !== -1);
+    setToggleBtn(el.ho3dMotAttack, ho.motions3d.indexOf("attack_cut") !== -1);
+    setToggleBtn(el.ho3dPxHd2d, ho.pixelLevel3d === "hd2d");
+    setToggleBtn(el.ho3dPxRetro, ho.pixelLevel3d === "retro");
+    setToggleBtn(el.ho3dPxOff, ho.pixelLevel3d === "off");
+
+    // Equip options
+    setToggleBtn(el.hoEqSlotHead, ho.equipSlot === "head");
+    setToggleBtn(el.hoEqSlotRarm, ho.equipSlot === "rarm");
+    setToggleBtn(el.hoEqSlotLarm, ho.equipSlot === "larm");
+    setToggleBtn(el.hoEqSlotCore, ho.equipSlot === "core");
+    setToggleBtn(el.hoEqSlotLegs, ho.equipSlot === "legs");
+    setToggleBtn(el.hoEqSlotShell, ho.equipSlot === "shell");
+    setToggleBtn(el.hoEqMethod3d, ho.equipMethod === "3d_socket");
+    setToggleBtn(el.hoEqMethod2d, ho.equipMethod === "2d_overlay");
+    setToggleBtn(el.hoEqEngThreejs, ho.engineEquip === "threejs");
+    setToggleBtn(el.hoEqEngGodot4, ho.engineEquip === "godot4");
+
+    var result = AH.buildHandoffPrompt(ho, buildProcessorInfoForHandoff(), readProjectContext());
+    state.lastHandoffResult = result;
+
+    if (el.handoffHeadNote) {
+      el.handoffHeadNote.hidden = !result.isHeadSlot;
+    }
+    if (el.handoffSummary) {
+      el.handoffSummary.textContent = result.summary;
+    }
+    if (el.handoffContextStrip) {
+      while (el.handoffContextStrip.firstChild) {
+        el.handoffContextStrip.removeChild(el.handoffContextStrip.firstChild);
+      }
+      result.contextBadges.forEach(function (label) {
+        var span = document.createElement("span");
+        span.className = "handoff-ctx-pill";
+        span.textContent = label;
+        el.handoffContextStrip.appendChild(span);
+      });
+    }
+    el.handoffOutput.value = result.promptText;
+  }
+
+  function tryExecCommandCopyHandoff(text) {
+    var activeHooks = window.__CPT_TEST_HOOKS__;
+    if (activeHooks && activeHooks.forceClipboardDeny) {
+      return false;
+    }
+    try {
+      el.handoffOutput.value = text;
+      el.handoffOutput.focus();
+      el.handoffOutput.select();
+      return typeof document.execCommand === "function" && document.execCommand("copy");
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function copyHandoffPrompt() {
+    if (!el.handoffOutput || !el.handoffOutput.value) return;
+    var text = el.handoffOutput.value;
+    var onSuccess = function () {
+      setHandoffCopyFeedback("에셋화 지시문을 복사했어요.", "ok");
+    };
+    var onFail = function () {
+      try {
+        el.handoffOutput.focus();
+        el.handoffOutput.select();
+        if (typeof el.handoffOutput.setSelectionRange === "function") {
+          el.handoffOutput.setSelectionRange(0, el.handoffOutput.value.length);
+        }
+      } catch (_e) {
+        // Ignore selection error
+      }
+      setHandoffCopyFeedback("자동 복사가 막혔어요. 선택된 원문을 Ctrl+C로 복사해 주세요.", "warn");
+    };
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).then(onSuccess, function () {
+        if (tryExecCommandCopyHandoff(text)) onSuccess();
+        else onFail();
+      });
+    } else if (tryExecCommandCopyHandoff(text)) {
+      onSuccess();
+    } else {
+      onFail();
+    }
   }
 
   function rgbCss(c) {
@@ -259,6 +474,7 @@
     if (el.downloadBtn) {
       el.downloadBtn.disabled = !state.sourceCanvas;
     }
+    renderHandoff();
   }
 
   function renderAll() {
@@ -669,6 +885,145 @@
 
     el.downloadBtn.addEventListener("click", downloadPng);
     bindCanvasEyedropper();
+    bindHandoffEvents();
+  }
+
+  function bindHandoffEvents() {
+    if (!AH || !state.handoff) return;
+
+    function updateHandoff(mutator) {
+      mutator(state.handoff);
+      setHandoffCopyFeedback("", "");
+      renderHandoff();
+    }
+
+    [
+      [el.handoffPipe2d, "sprite_2d"],
+      [el.handoffPipe3d, "trellis_3d"],
+      [el.handoffPipeEquip, "equip_6slot"]
+    ].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].addEventListener("click", function () {
+        updateHandoff(function (ho) { ho.pipeline = pair[1]; });
+      });
+    });
+
+    [
+      [el.ho2dEngThreejs, "threejs"],
+      [el.ho2dEngGodot4, "godot4"],
+      [el.ho2dEngPhaser, "phaser"]
+    ].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].addEventListener("click", function () {
+        updateHandoff(function (ho) { ho.engine2d = pair[1]; });
+      });
+    });
+
+    [
+      [el.ho2dActIdle, "idle"],
+      [el.ho2dActWalk, "walk"],
+      [el.ho2dActRun, "run"],
+      [el.ho2dActAction, "action"],
+      [el.ho2dActHit, "hit"]
+    ].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].addEventListener("click", function () {
+        updateHandoff(function (ho) { ho.actions2d = toggleMulti(ho.actions2d, pair[1]); });
+      });
+    });
+
+    [
+      [el.ho2dFr4, 4],
+      [el.ho2dFr6, 6],
+      [el.ho2dFr8, 8]
+    ].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].addEventListener("click", function () {
+        updateHandoff(function (ho) { ho.frames2d = pair[1]; });
+      });
+    });
+
+    [
+      [el.ho3dEngThreejs, "threejs"],
+      [el.ho3dEngGodot4, "godot4"]
+    ].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].addEventListener("click", function () {
+        updateHandoff(function (ho) { ho.engine3d = pair[1]; });
+      });
+    });
+
+    [
+      [el.ho3dRigMixamo, "mixamo"],
+      [el.ho3dRigAccurig, "accurig"]
+    ].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].addEventListener("click", function () {
+        updateHandoff(function (ho) { ho.rigger3d = pair[1]; });
+      });
+    });
+
+    [
+      [el.ho3dMotIdle, "idle"],
+      [el.ho3dMotWalk, "walk"],
+      [el.ho3dMotRun, "run"],
+      [el.ho3dMotZombie, "zombie_walk"],
+      [el.ho3dMotAttack, "attack_cut"]
+    ].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].addEventListener("click", function () {
+        updateHandoff(function (ho) { ho.motions3d = toggleMulti(ho.motions3d, pair[1]); });
+      });
+    });
+
+    [
+      [el.ho3dPxHd2d, "hd2d"],
+      [el.ho3dPxRetro, "retro"],
+      [el.ho3dPxOff, "off"]
+    ].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].addEventListener("click", function () {
+        updateHandoff(function (ho) { ho.pixelLevel3d = pair[1]; });
+      });
+    });
+
+    [
+      [el.hoEqSlotHead, "head"],
+      [el.hoEqSlotRarm, "rarm"],
+      [el.hoEqSlotLarm, "larm"],
+      [el.hoEqSlotCore, "core"],
+      [el.hoEqSlotLegs, "legs"],
+      [el.hoEqSlotShell, "shell"]
+    ].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].addEventListener("click", function () {
+        updateHandoff(function (ho) { ho.equipSlot = pair[1]; });
+      });
+    });
+
+    [
+      [el.hoEqMethod3d, "3d_socket"],
+      [el.hoEqMethod2d, "2d_overlay"]
+    ].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].addEventListener("click", function () {
+        updateHandoff(function (ho) { ho.equipMethod = pair[1]; });
+      });
+    });
+
+    [
+      [el.hoEqEngThreejs, "threejs"],
+      [el.hoEqEngGodot4, "godot4"]
+    ].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].addEventListener("click", function () {
+        updateHandoff(function (ho) { ho.engineEquip = pair[1]; });
+      });
+    });
+
+    if (el.handoffCopyBtn) {
+      el.handoffCopyBtn.addEventListener("click", copyHandoffPrompt);
+    }
   }
 
   window.CPT.processor = {
@@ -677,6 +1032,17 @@
     loadFile: loadFile,
     loadFromDataUrl: loadFromDataUrl,
     syncPullPromptButton: syncPullPromptButton,
+    syncHandoff: renderHandoff,
+    getHandoffState: function () {
+      if (!state.handoff) return null;
+      return Object.assign({}, state.handoff, {
+        actions2d: state.handoff.actions2d.slice(),
+        motions3d: state.handoff.motions3d.slice()
+      });
+    },
+    getHandoffPrompt: function () {
+      return state.lastHandoffResult ? state.lastHandoffResult.promptText : "";
+    },
     exportPngBlob: exportPngBlob,
     getState: function () {
       return {

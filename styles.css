@@ -1058,6 +1058,7 @@ kbd {
 .copy-feedback {
   font-size: 0.86rem;
   font-weight: 600;
+  word-break: keep-all;
 }
 
 .copy-feedback.is-ok {
@@ -1451,8 +1452,114 @@ kbd {
   color: var(--text);
 }
 
+/* v0.4 Free Asset Handoff Panel */
+.handoff-panel {
+  margin-top: 18px;
+  padding: 20px;
+}
+
+.handoff-pipeline-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.handoff-context-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.handoff-ctx-pill {
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.handoff-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.handoff-options {
+  min-width: 0;
+}
+
+.handoff-opts-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.handoff-opt-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.handoff-panel .btn-chip {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  word-break: keep-all;
+}
+
+.handoff-panel .segmented-group {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.handoff-output-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.handoff-summary {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid #c3d6cf;
+  color: var(--accent);
+  font-size: 0.88rem;
+  font-weight: 700;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.handoff-output {
+  min-height: 290px;
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+
 /* Responsive */
 @media (max-width: 899px) {
+  .handoff-panel {
+    padding: 15px 14px;
+  }
+
+  .handoff-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .handoff-output {
+    min-height: 240px;
+  }
+
   .app-tabs {
     display: flex;
     width: 100%;

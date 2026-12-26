@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>2D 캐릭터 프롬프트 도구</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a35'/%3E%3Cpath d='M9 9h6v6H9zm8 0h6v6h-6zM9 17h14v6H9z' fill='%23e8f2ee'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=0.3.1" />
+  <link rel="stylesheet" href="styles.css?v=0.4.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -442,19 +442,146 @@
           </div>
         </section>
       </div>
+
+      <section id="proc-handoff-panel" class="panel handoff-panel" aria-labelledby="handoff-heading">
+        <div class="step-block-header">
+          <span class="step-badge">4</span>
+          <h2 id="handoff-heading" class="step-title">게임 에셋화 실행 지시문</h2>
+          <span class="subtle-pill">100% 무료 · 유료 툴 없음</span>
+        </div>
+        <p class="proc-hint">누끼·규격 정리를 마친 에셋을 유료 툴 없이 바로 게임 엔진에 넣을 수 있도록 실행 지시문을 자동 조립해요.</p>
+
+        <div class="handoff-pipeline-tabs" role="group" aria-label="무료 에셋화 파이프라인 선택">
+          <button type="button" id="handoff-pipe-2d" class="btn btn-chip is-active" data-pipeline="sprite_2d" aria-pressed="true">2D 무료 스프라이트 시트</button>
+          <button type="button" id="handoff-pipe-3d" class="btn btn-chip" data-pipeline="trellis_3d" aria-pressed="false">로컬 TRELLIS.2 + Mixamo 3D</button>
+          <button type="button" id="handoff-pipe-equip" class="btn btn-chip" data-pipeline="equip_6slot" aria-pressed="false">6슬롯 무료 장비 파츠</button>
+        </div>
+
+        <div id="handoff-context-strip" class="handoff-context-strip" aria-label="자동 연동된 가공·프로젝트 정보"></div>
+
+        <div class="handoff-grid">
+          <div class="handoff-options">
+            <div id="handoff-opts-2d" class="handoff-opts-group">
+              <div class="handoff-opt-block">
+                <span class="mode-group-label">대상 엔진</span>
+                <div class="action-buttons">
+                  <button type="button" id="ho-2d-eng-threejs" class="btn btn-chip is-active" aria-pressed="true">Three.js</button>
+                  <button type="button" id="ho-2d-eng-godot4" class="btn btn-chip" aria-pressed="false">Godot 4</button>
+                  <button type="button" id="ho-2d-eng-phaser" class="btn btn-chip" aria-pressed="false">Phaser</button>
+                </div>
+              </div>
+              <div class="handoff-opt-block">
+                <span class="mode-group-label">필요 동작 (복수 선택)</span>
+                <div class="action-buttons">
+                  <button type="button" id="ho-2d-act-idle" class="btn btn-chip is-active" aria-pressed="true">대기(Idle)</button>
+                  <button type="button" id="ho-2d-act-walk" class="btn btn-chip is-active" aria-pressed="true">걷기(Walk)</button>
+                  <button type="button" id="ho-2d-act-run" class="btn btn-chip" aria-pressed="false">뛰기(Run)</button>
+                  <button type="button" id="ho-2d-act-action" class="btn btn-chip" aria-pressed="false">공격·채집(Action)</button>
+                  <button type="button" id="ho-2d-act-hit" class="btn btn-chip" aria-pressed="false">피격(Hit)</button>
+                </div>
+              </div>
+              <div class="handoff-opt-block">
+                <span class="mode-group-label">동작별 프레임 수</span>
+                <div class="segmented-group">
+                  <button type="button" id="ho-2d-fr-4" class="btn-seg" aria-pressed="false">4프레임</button>
+                  <button type="button" id="ho-2d-fr-6" class="btn-seg is-active" aria-pressed="true">6프레임</button>
+                  <button type="button" id="ho-2d-fr-8" class="btn-seg" aria-pressed="false">8프레임</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="handoff-opts-3d" class="handoff-opts-group" hidden>
+              <div class="handoff-opt-block">
+                <span class="mode-group-label">대상 엔진</span>
+                <div class="action-buttons">
+                  <button type="button" id="ho-3d-eng-threejs" class="btn btn-chip is-active" aria-pressed="true">Three.js (RenderPixelatedPass)</button>
+                  <button type="button" id="ho-3d-eng-godot4" class="btn btn-chip" aria-pressed="false">Godot 4 (Pixel Shader)</button>
+                </div>
+              </div>
+              <div class="handoff-opt-block">
+                <span class="mode-group-label">무료 리깅 도구</span>
+                <div class="segmented-group">
+                  <button type="button" id="ho-3d-rig-mixamo" class="btn-seg is-active" aria-pressed="true">Mixamo (무료)</button>
+                  <button type="button" id="ho-3d-rig-accurig" class="btn-seg" aria-pressed="false">AccuRIG (무료)</button>
+                </div>
+              </div>
+              <div class="handoff-opt-block">
+                <span class="mode-group-label">필요 모션 (복수 선택)</span>
+                <div class="action-buttons">
+                  <button type="button" id="ho-3d-mot-idle" class="btn btn-chip is-active" aria-pressed="true">Idle</button>
+                  <button type="button" id="ho-3d-mot-walk" class="btn btn-chip is-active" aria-pressed="true">Walk</button>
+                  <button type="button" id="ho-3d-mot-run" class="btn btn-chip" aria-pressed="false">Run</button>
+                  <button type="button" id="ho-3d-mot-zombie" class="btn btn-chip" aria-pressed="false">Zombie Walk</button>
+                  <button type="button" id="ho-3d-mot-attack" class="btn btn-chip" aria-pressed="false">Attack/Cut</button>
+                </div>
+              </div>
+              <div class="handoff-opt-block">
+                <span class="mode-group-label">픽셀화 강도</span>
+                <div class="action-buttons">
+                  <button type="button" id="ho-3d-px-hd2d" class="btn btn-chip is-active" aria-pressed="true">선명한 HD-2D (pixelSize 2~3)</button>
+                  <button type="button" id="ho-3d-px-retro" class="btn btn-chip" aria-pressed="false">깍두기 레트로 (pixelSize 4~6)</button>
+                  <button type="button" id="ho-3d-px-off" class="btn btn-chip" aria-pressed="false">끄기</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="handoff-opts-equip" class="handoff-opts-group" hidden>
+              <div class="handoff-opt-block">
+                <span class="mode-group-label">장착 슬롯</span>
+                <div class="action-buttons">
+                  <button type="button" id="ho-eq-slot-head" class="btn btn-chip" aria-pressed="false">머리(head)</button>
+                  <button type="button" id="ho-eq-slot-rarm" class="btn btn-chip is-active" aria-pressed="true">오른팔(rarm)</button>
+                  <button type="button" id="ho-eq-slot-larm" class="btn btn-chip" aria-pressed="false">왼팔(larm)</button>
+                  <button type="button" id="ho-eq-slot-core" class="btn btn-chip" aria-pressed="false">등·코어(core)</button>
+                  <button type="button" id="ho-eq-slot-legs" class="btn btn-chip" aria-pressed="false">다리(legs)</button>
+                  <button type="button" id="ho-eq-slot-shell" class="btn btn-chip" aria-pressed="false">외장(shell)</button>
+                </div>
+              </div>
+              <div class="handoff-opt-block">
+                <span class="mode-group-label">적용 방식</span>
+                <div class="action-buttons">
+                  <button type="button" id="ho-eq-method-3d" class="btn btn-chip is-active" aria-pressed="true">3D 본 소켓 부착 (.glb)</button>
+                  <button type="button" id="ho-eq-method-2d" class="btn btn-chip" aria-pressed="false">2D 오버레이 스프라이트 (.png)</button>
+                </div>
+              </div>
+              <div class="handoff-opt-block">
+                <span class="mode-group-label">대상 엔진</span>
+                <div class="segmented-group">
+                  <button type="button" id="ho-eq-eng-threejs" class="btn-seg is-active" aria-pressed="true">Three.js</button>
+                  <button type="button" id="ho-eq-eng-godot4" class="btn-seg" aria-pressed="false">Godot 4</button>
+                </div>
+              </div>
+              <div id="handoff-head-note" class="inline-notice is-ok" role="status" hidden>
+                머리(head) 슬롯 선택됨 — 얼굴 가림 금지(Face-First) 규칙이 실행 지시문에 자동 포함돼요.
+              </div>
+            </div>
+          </div>
+
+          <div class="handoff-output-col">
+            <p id="handoff-summary" class="handoff-summary"></p>
+            <div class="copy-bar">
+              <button type="button" id="handoff-copy-btn" class="btn btn-primary btn-lg btn-copy-main">에셋화 지시문 복사</button>
+              <span id="handoff-copy-feedback" class="copy-feedback" role="status" aria-live="polite"></span>
+            </div>
+            <textarea id="handoff-output" class="prompt-output handoff-output" readonly rows="14" aria-label="게임 에셋화 실행 지시문 원문"></textarea>
+            <p class="proc-hint">무료·오픈소스 도구만 사용해요. 복사한 지시문을 Step A(대화형 AI·로컬 도구)와 Step B(안티그래비티/Codex)에 순서대로 붙여 넣으세요.</p>
+          </div>
+        </div>
+      </section>
     </section>
   </div>
 
-  <script src="src/color-metrics.js?v=0.3.1"></script>
-  <script src="src/analysis-cache.js?v=0.3.1"></script>
-  <script src="src/image-inspector.js?v=0.3.1"></script>
-  <script src="src/state.js?v=0.3.1"></script>
-  <script src="src/parser.js?v=0.3.1"></script>
-  <script src="src/rules.js?v=0.3.1"></script>
-  <script src="src/assembler.js?v=0.3.1"></script>
-  <script src="src/storage.js?v=0.3.1"></script>
-  <script src="src/asset-processor.js?v=0.3.1"></script>
-  <script src="src/app.js?v=0.3.1"></script>
-  <script src="src/processor-ui.js?v=0.3.1"></script>
+  <script src="src/color-metrics.js?v=0.4.0"></script>
+  <script src="src/analysis-cache.js?v=0.4.0"></script>
+  <script src="src/image-inspector.js?v=0.4.0"></script>
+  <script src="src/state.js?v=0.4.0"></script>
+  <script src="src/parser.js?v=0.4.0"></script>
+  <script src="src/rules.js?v=0.4.0"></script>
+  <script src="src/assembler.js?v=0.4.0"></script>
+  <script src="src/storage.js?v=0.4.0"></script>
+  <script src="src/asset-processor.js?v=0.4.0"></script>
+  <script src="src/asset-handoff.js?v=0.4.0"></script>
+  <script src="src/app.js?v=0.4.0"></script>
+  <script src="src/processor-ui.js?v=0.4.0"></script>
 </body>
 </html>

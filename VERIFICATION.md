@@ -39,7 +39,7 @@
 
 ## 미검증 항목 (솔직한 경계)
 
-- **외부 AI 실제 생성 품질**: `3D용 정면 A-포즈`, `멀티뷰 옆·뒷모습`, `단독 장비 파츠` 지시문으로 실제 Image-to-3D(TRELLIS.2·Meshy·Mixamo)나 이미지 생성 AI를 돌렸을 때의 형상·비율·텍스처 품질은 **미검증**입니다.
+- **외부 AI 실제 생성 품질**: `3D용 정면 A-포즈`, `멀티뷰 옆·뒷모습`, `단독 장비 파츠` 지시문으로 실제 Image-to-3D(로컬 TRELLIS.2·Mixamo·AccuRIG)나 이미지 생성 AI를 돌렸을 때의 형상·비율·텍스처 품질은 **미검증**입니다.
 - **실제 게임 엔진 적용**: 생성된 `.glb`·2D 오버레이·스프라이트 시트 및 진단 결과의 실게임 동작은 **미검증**입니다.
 - **브라우저 다양성**: headless Chrome `file://`로 확인했으며, Edge·Firefox·실제 모바일 기기·스크린 리더 동작은 **미검증**입니다.
 - **브랜치 상태**: `feat/v0.3-asset-processor` 브랜치 작업·검증·커밋 상태이며 `main` 및 원격 Pages는 별도 승인 전 미수정입니다.
@@ -86,3 +86,26 @@
 - 검증 결과:
   - `node --test tests/run-unit-tests.mjs`: **33 PASS / 0 FAIL / 0 SKIP**
   - `python tests/test-browser-e2e.py`: **37 PASS / 0 FAIL / 0 SKIP** *(신규 `256px` 선명 확대 플래그 + `512×512` PNG IHDR + `?v=0.3.1` `file://`/한글+공백 경로 로딩 확인, 외부 요청 0건, 콘솔 오류 0건, 모바일 `375px` 넘침 `0px`)*
+
+## v0.4 100% 무료 에셋화 실행 지시문 검증 (2026-12-26)
+
+- 작업 브랜치: `feat/v0.4-free-asset-prompts` (기준: `main` `d505074`)
+- 신규 파일: `src/asset-handoff.js`
+- 주요 구현:
+  - `에셋 가공` 탭 하단 **4단계 · 게임 에셋화 실행 지시문** 패널 추가 (`2D 무료 스프라이트 시트`, `로컬 TRELLIS.2 + Mixamo 3D`, `6슬롯 무료 장비 파츠`)
+  - 가공 설정(출력 파일명·규격·픽셀화) 및 `프롬프트 만들기` 탭 프로젝트 정보(시점·신체 슬롯·장비 메모) 실시간 자동 연동, 로컬 경로 마스킹
+  - `머리(head)` 슬롯 선택 시 **얼굴 가림 금지(`Face-First`)** 규칙 및 안내 배너 자동 표시
+  - 원클릭 **`[에셋화 지시문 복사]`** (클립보드 성공·차단 `Ctrl+C` 폴백 정직 표시)
+  - 기존 `src/assembler.js`·`src/parser.js`·`VERIFICATION.md`의 유료 툴명 언급 제거 및 전수 감사로 유료 툴명 0건 보장
+  - `index.html` 캐시 버스팅 쿼리 `?v=0.4.0` 갱신
+- 검증 결과:
+  - `node --test tests/run-unit-tests.mjs`: **37 PASS / 0 FAIL / 0 SKIP** *(기존 33건 회귀 + v0.4 4건: 2D 시트, 로컬 TRELLIS.2+Mixamo/AccuRIG 3D, 6슬롯 장비/`head` Face-First, 전체 조합·모드·소스 유료 툴명 0건 전수 감사)*
+  - `python tests/test-browser-e2e.py`: **43 PASS / 0 FAIL / 0 SKIP** *(3개 무료 파이프라인 전환·옵션 실시간 반영, `head` Face-First 토글, 복사 성공/차단 폴백, 양쪽 탭 DOM 및 모든 생성 지시문 유료 툴명 0건, 외부 HTTP/HTTPS 요청 0건, 콘솔/페이지 오류 0건, 모바일 `375×812` 가로 넘침 `0px`)*
+  - 데스크톱(`1280×900`) 및 모바일(`375×812`) 스크린샷 직접 열람 점검 완료(버튼 과밀·겹침·잘림 없음; `.copy-feedback`에 `word-break: keep-all;` 보정 반영).
+  - 개인정보·로컬 경로 감사 및 유료 툴명 감사: **0건**.
+- 미검증 항목 (솔직한 경계):
+  - 외부 무료 대화형 AI의 실제 스프라이트 시트 생성 품질 및 격자 정렬 정확도
+  - 로컬 `TRELLIS.2`(MIT)·`Mixamo`·`AccuRIG`·`Blender` 실제 변환·리깅·`.glb` 결과물
+  - 실제 `Three.js`·`Godot 4`·`Phaser` 프로젝트 내 연동, 최대 프레임 멈춤(ms) 측정 및 착용 전후 인게임 결과
+  - headless Chrome 외 브라우저(Edge·Firefox·Safari), 실제 모바일 기기, 스크린 리더 동작
+  - 원격 GitHub Pages 실브라우저 접속 렌더링 확인(배포 워크플로우 성공 여부만 CI로 확인)
