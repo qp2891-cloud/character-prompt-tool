@@ -251,7 +251,7 @@
     var w = Math.max(1, Number(srcW) || 1);
     var h = Math.max(1, Number(srcH) || 1);
 
-    if (preset === "trellis_1024") {
+    if (preset === "square_1024") {
       var outSize = 1024;
       var margin = Math.round(outSize * 0.08); // ~8% safe margin (82px)
       var inner = outSize - margin * 2; // 860px
@@ -364,10 +364,10 @@
 
   function buildOutputFilename(options) {
     var opts = options || {};
-    var preset = opts.preset || "trellis_1024";
+    var preset = opts.preset || "square_1024";
     var base;
-    if (preset === "trellis_1024") {
-      base = "asset_trellis_1024";
+    if (preset === "square_1024") {
+      base = "asset_square_1024";
     } else if (preset === "sprite_2d") {
       var sz = Number(opts.spriteSize) || 128;
       if (sz !== 64 && sz !== 128 && sz !== 256 && sz !== 512) sz = 128;
@@ -445,7 +445,7 @@
       ? computeAlphaBoundingBox(resultRgba, srcW, srcH, 8)
       : { minX: 0, minY: 0, maxX: srcW - 1, maxY: srcH - 1, width: srcW, height: srcH, empty: false };
 
-    var placement = computePlacementRect(trimBox.width, trimBox.height, cfg.preset || "trellis_1024", {
+    var placement = computePlacementRect(trimBox.width, trimBox.height, cfg.preset || "square_1024", {
       spriteSize: cfg.spriteSize,
       align: cfg.align
     });
@@ -567,7 +567,7 @@
       drawDownscaledProgressive(assetCanvas, 0, 0, assetCanvas.width, assetCanvas.height, ctx, dx, dy, drawW, drawH);
     }
 
-    // Subtle safe-guide frame on transparent/checkerboard for TRELLIS.2 preset
+    // Subtle safe-guide frame on transparent/checkerboard for square 1024 preset
     if (!opts.eyedropperMode && opts.showBounds) {
       ctx.save();
       ctx.strokeStyle = "rgba(43, 122, 107, 0.35)";

@@ -21,21 +21,21 @@
 })(typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : this, function (parser) {
   "use strict";
 
-  var PAID_TOOL_RE = /\b(?:Meshy|Tripo|Rodin|PixelLab)\b/i;
-
   var WINDOWS_PATH_RE = /[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n]+\\?)+/g;
   var UNIX_PATH_RE = /(?:^|[\s"'(\[])\/(?:Users|home|tmp|var|mnt|opt|etc)\/[^\s"')\]\r\n]+/g;
 
-  var PIPELINES = [
-    { id: "sprite_2d", label: "2D 무료 스프라이트 시트", title: "2D 무료 스프라이트 시트 연동" },
-    { id: "trellis_3d", label: "로컬 TRELLIS.2 + Mixamo 3D", title: "로컬 TRELLIS.2 + Mixamo 무료 3D 픽셀화 연동" },
-    { id: "equip_6slot", label: "6슬롯 무료 장비 파츠", title: "6슬롯 무료 장비 파츠 장착 연동" }
+  var MODES = [
+    { id: "sprite_2d", label: "2D 동작 시트", title: "2D 동작 스프라이트 시트 → 엔진 연동" },
+    { id: "multidir_2d", label: "2D 다방향 시트", title: "2D 다방향 시트 → 이동 방향 연동" },
+    { id: "char_3d", label: "3D 캐릭터 에셋화", title: "3D 캐릭터 에셋화 → 엔진 연동" },
+    { id: "equip_universal", label: "장비·파츠 (2D/3D)", title: "장비·파츠(2D / 3D 공용) → 슬롯 장착 연동" }
   ];
 
-  var ENGINES_2D = [
-    { id: "threejs", label: "Three.js" },
+  var ENGINES_2D_SPRITE = [
+    { id: "threejs", label: "Three.js (2.5D 빌보드/스프라이트)" },
     { id: "godot4", label: "Godot 4" },
-    { id: "phaser", label: "Phaser" }
+    { id: "phaser", label: "Phaser" },
+    { id: "canvas", label: "HTML5 Canvas" }
   ];
 
   var ACTIONS_2D = [
@@ -48,47 +48,62 @@
 
   var FRAMES_2D = [4, 6, 8];
 
-  var ENGINES_3D = [
-    { id: "threejs", label: "Three.js (RenderPixelatedPass)" },
-    { id: "godot4", label: "Godot 4 (Pixel Shader)" }
+  var DIR_SETS_2D = [
+    { id: "dir2", label: "좌·우 2방향", directions: "왼쪽, 오른쪽 (2방향)", count: 2 },
+    { id: "dir3", label: "정면·측면·후면 3방향", directions: "정면(앞), 측면(옆), 후면(뒤) (3방향)", count: 3 },
+    { id: "dir4", label: "상·하·좌·우 4방향", directions: "상(뒤), 하(앞), 좌(왼쪽), 우(오른쪽) (4방향)", count: 4 }
   ];
 
-  var RIGGERS_3D = [
-    { id: "mixamo", label: "Mixamo (무료)" },
-    { id: "accurig", label: "AccuRIG (무료)" }
+  var ENGINES_2D_DIR = [
+    { id: "threejs", label: "Three.js" },
+    { id: "godot4", label: "Godot 4" },
+    { id: "phaser", label: "Phaser" },
+    { id: "canvas", label: "HTML5 Canvas" }
+  ];
+
+  var BUILD_MODES_3D = [
+    { id: "code_mesh", label: "코딩 에이전트 단독 3D 조립 (로우폴리·복셀 코드 메시)" },
+    { id: "glb_ready", label: "범용 3D 모델(.glb) 연동 준비" }
+  ];
+
+  var ENGINES_3D = [
+    { id: "threejs", label: "Three.js" },
+    { id: "godot4", label: "Godot 4" },
+    { id: "unity", label: "Unity" }
+  ];
+
+  var STYLES_3D = [
+    { id: "pixel_3d", label: "픽셀화 3D (깍두기/HD-2D)" },
+    { id: "toon", label: "카툰·셀셰이딩" },
+    { id: "pbr", label: "기본 PBR" }
   ];
 
   var MOTIONS_3D = [
-    { id: "idle", label: "Idle" },
-    { id: "walk", label: "Walk" },
-    { id: "run", label: "Run" },
-    { id: "zombie_walk", label: "Zombie Walk" },
-    { id: "attack_cut", label: "Attack/Cut" }
-  ];
-
-  var PIXEL_LEVELS_3D = [
-    { id: "hd2d", label: "선명한 HD-2D (pixelSize 2~3)" },
-    { id: "retro", label: "깍두기 레트로 (pixelSize 4~6)" },
-    { id: "off", label: "끄기" }
-  ];
-
-  var EQUIP_SLOTS = [
-    { id: "head", label: "머리(head)", boneHint: "Head / Neck 본 소켓" },
-    { id: "rarm", label: "오른팔(rarm)", boneHint: "RightHand / RightForeArm 본 소켓" },
-    { id: "larm", label: "왼팔(larm)", boneHint: "LeftHand / LeftForeArm 본 소켓" },
-    { id: "core", label: "등·코어(core)", boneHint: "Spine2 / UpperChest 본 소켓" },
-    { id: "legs", label: "다리(legs)", boneHint: "Hips / LeftUpLeg / RightUpLeg 본 소켓" },
-    { id: "shell", label: "외장(shell)", boneHint: "Spine1 / Chest 외장 본 소켓" }
+    { id: "idle", label: "대기(Idle)" },
+    { id: "walk", label: "걷기(Walk)" },
+    { id: "run", label: "뛰기(Run)" },
+    { id: "action", label: "공격·채집(Action)" }
   ];
 
   var EQUIP_METHODS = [
-    { id: "3d_socket", label: "3D 본 소켓 부착 (.glb)" },
-    { id: "2d_overlay", label: "2D 오버레이 스프라이트 (.png)" }
+    { id: "2d_overlay", label: "2D 레이어 오버레이 (.png)" },
+    { id: "3d_socket", label: "3D 소켓·본 부착 (코드 메시 / .glb)" }
+  ];
+
+  var EQUIP_SLOTS = [
+    { id: "head", label: "머리(head)", socketHint: "Head / Neck 소켓" },
+    { id: "rarm", label: "오른팔(rarm)", socketHint: "RightHand / RightForeArm 소켓" },
+    { id: "larm", label: "왼팔(larm)", socketHint: "LeftHand / LeftForeArm 소켓" },
+    { id: "core", label: "등·코어(core)", socketHint: "UpperChest / Back Torso 소켓" },
+    { id: "legs", label: "다리(legs)", socketHint: "Hips / Leg 소켓" },
+    { id: "shell", label: "외장(shell)", socketHint: "Chest / Outer Torso 소켓" }
   ];
 
   var ENGINES_EQUIP = [
     { id: "threejs", label: "Three.js" },
-    { id: "godot4", label: "Godot 4" }
+    { id: "godot4", label: "Godot 4" },
+    { id: "unity", label: "Unity" },
+    { id: "phaser", label: "Phaser" }
   ];
 
   function sanitizeText(raw) {
@@ -105,10 +120,6 @@
       })
       .replace(/\s+/g, " ")
       .trim();
-  }
-
-  function containsPaidTools(text) {
-    return PAID_TOOL_RE.test(String(text || ""));
   }
 
   function findById(list, id, fallback) {
@@ -145,16 +156,18 @@
 
   function getDefaultHandoffOptions() {
     return {
-      pipeline: "sprite_2d",
+      mode: "sprite_2d",
       engine2d: "threejs",
       actions2d: ["idle", "walk"],
       frames2d: 6,
+      dirSet2d: "dir4",
+      engineDir2d: "threejs",
+      buildMode3d: "code_mesh",
       engine3d: "threejs",
-      rigger3d: "mixamo",
+      style3d: "pixel_3d",
       motions3d: ["idle", "walk"],
-      pixelLevel3d: "hd2d",
-      equipSlot: "rarm",
       equipMethod: "3d_socket",
+      equipSlot: "rarm",
       engineEquip: "threejs"
     };
   }
@@ -163,7 +176,7 @@
     var p = processorInfo || {};
     var ctx = projectContext || {};
 
-    var filename = sanitizeText(p.filename || "") || "asset_trellis_1024.png";
+    var filename = sanitizeText(p.filename || "") || "asset_square_1024.png";
     var outW = Number(p.outputWidth) || 0;
     var outH = Number(p.outputHeight) || 0;
     var spriteSize = Number(p.spriteSize) || 128;
@@ -180,13 +193,13 @@
     }
 
     var pxH = Number(p.pixelHeight) || 64;
-    var pixelLabel;
+    var pixelStatusText;
     if (p.pixelateEnabled && p.savePixelated) {
-      pixelLabel = "픽셀화 저장 (" + pxH + "px)";
+      pixelStatusText = "픽셀화 저장 (" + pxH + "px)";
     } else if (p.pixelateEnabled) {
-      pixelLabel = "픽셀화 미리보기만 (" + pxH + "px, 원본 누끼 저장)";
+      pixelStatusText = "픽셀화 미리보기만 (" + pxH + "px, 원본 누끼 저장)";
     } else {
-      pixelLabel = "픽셀화 꺼짐 (선명한 투명 PNG)";
+      pixelStatusText = "픽셀화 꺼짐 (선명한 투명 PNG)";
     }
 
     var viewpoint = sanitizeText(ctx.viewpoint || "");
@@ -200,7 +213,7 @@
     return {
       filename: filename,
       sizeLabel: sizeLabel,
-      pixelLabel: pixelLabel,
+      pixelStatusText: pixelStatusText,
       viewpoint: viewpoint,
       slotCount: slotCount,
       equipmentNote: equipmentNote,
@@ -212,7 +225,7 @@
     var badges = [
       "파일: " + assetCtx.filename,
       "규격: " + assetCtx.sizeLabel,
-      assetCtx.pixelLabel
+      assetCtx.pixelStatusText
     ];
     for (var i = 0; i < assetCtx.projectBits.length; i++) {
       badges.push(assetCtx.projectBits[i]);
@@ -221,27 +234,29 @@
   }
 
   function buildSprite2dPrompt(opts, assetCtx) {
-    var engine = findById(ENGINES_2D, opts.engine2d);
+    var engine = findById(ENGINES_2D_SPRITE, opts.engine2d);
     var actions = normalizeMulti(opts.actions2d, ACTIONS_2D, ["idle", "walk"]);
     var frames = FRAMES_2D.indexOf(Number(opts.frames2d)) !== -1 ? Number(opts.frames2d) : 6;
     var actionLabels = actions.map(function (a) { return a.label; }).join(", ");
 
     var engineGuide;
     if (engine.id === "godot4") {
-      engineGuide = "Godot 4의 `AnimatedSprite2D` + `SpriteFrames`에 `sprite.json`을 매핑하고, 선택 동작(" + actionLabels + ") 상태 머신을 연결해 줘.";
+      engineGuide = "Godot 4의 `AnimatedSprite2D` + `SpriteFrames`에 `sprite.json`을 연결하고 선택 동작(" + actionLabels + ") 상태 머신을 구성해 줘.";
     } else if (engine.id === "phaser") {
-      engineGuide = "Phaser의 `this.load.spritesheet` 및 `anims.create`에 `sprite.json`을 연동하고, 선택 동작(" + actionLabels + ") 상태 머신을 연결해 줘.";
+      engineGuide = "Phaser의 `this.load.spritesheet` / `anims.create`에 `sprite.json`을 연결하고 선택 동작(" + actionLabels + ") 상태 머신을 구성해 줘.";
+    } else if (engine.id === "canvas") {
+      engineGuide = "HTML5 Canvas 렌더 루프에서 `sprite.json`의 프레임 좌표·피벗(Bottom-Center)을 읽어 선택 동작(" + actionLabels + ") 상태 머신을 구성해 줘.";
     } else {
-      engineGuide = "Three.js의 `TextureLoader`(`NearestFilter` 적용)와 `sprite.json` 기반 UV/프레임 애니메이션 상태 머신을 연결해 줘.";
+      engineGuide = "Three.js의 2.5D 빌보드/스프라이트(`Sprite` + `TextureLoader` + `NearestFilter`)에 `sprite.json`을 연결하고 선택 동작(" + actionLabels + ") 상태 머신을 구성해 줘.";
     }
 
     var lines = [
-      "[0원 파이프라인: 2D 무료 스프라이트 시트 연동]",
+      "[단독 AI 에셋화: 2D 동작 스프라이트 시트 → 엔진 연동]",
       "",
       "[에셋 정보]",
       "- 기준 파일: " + assetCtx.filename,
       "- 출력 규격: " + assetCtx.sizeLabel,
-      "- 픽셀화 상태: " + assetCtx.pixelLabel,
+      "- 픽셀화 상태: " + assetCtx.pixelStatusText,
       "- 대상 엔진: " + engine.label,
       "- 필요 동작: " + actionLabels + " (" + actions.length + "종)",
       "- 동작별 프레임 수: " + frames + "프레임"
@@ -253,12 +268,12 @@
 
     lines.push(
       "",
-      "[Step A · 무료 대화형 AI용 — 균일 격자 스프라이트 시트 생성]",
-      "방금 배경을 제거한 기준 그림(" + assetCtx.filename + ")을 첨부할게. 아래 규칙을 지켜 줘.",
-      "1. 기준 그림의 외형, 신체 비율, 얼굴, 눈, 색감, 선 굵기, 좌우 장식을 100% 고정한 채 변형하지 마.",
-      "2. 요청 동작(" + actionLabels + ")을 한 행(Row)에 한 동작씩, 총 " + actions.length + "행 × " + frames + "열의 균일 격자(Uniform Grid) 스프라이트 시트로 만들어 줘.",
-      "3. 모든 칸의 크기와 캐릭터 발바닥 기준 높이를 동일하게 맞추고, 그림자 없는 단색 배경 위에 배치해 줘.",
-      "4. 각 동작은 첫 프레임을 마지막에 중복 넣지 말고 마지막 프레임에서 첫 프레임으로 자연스럽게 루프되게 구성해 줘."
+      "[1단계 · 대화형 이미지 AI용 — 균일 격자 스프라이트 시트 생성]",
+      "방금 저장한 기준 그림(" + assetCtx.filename + ")을 첨부할게. 아래 규칙을 지켜 줘.",
+      "1. 기준 그림의 얼굴, 신체 비율, 색감, 복장, 선 굵기, 좌우 장식을 100% 고정한 채 변형하지 마.",
+      "2. 요청 동작(" + actionLabels + ")을 한 행(Row)에 한 동작씩, 총 " + actions.length + "행 × " + frames + "열의 균일 격자 스프라이트 시트로 만들어 줘.",
+      "3. 모든 프레임의 머리 크기와 발바닥 기준선을 정확히 일치시키고, 그림자 없는 단색 배경 위에 배치해 줘.",
+      "4. 각 동작은 첫 프레임을 끝에 중복 넣지 말고 마지막 프레임에서 첫 프레임으로 자연스럽게 루프되게 구성해 줘."
     );
 
     if (assetCtx.viewpoint) {
@@ -270,18 +285,17 @@
 
     lines.push(
       "",
-      "[Step B · 안티그래비티/코딩 에이전트용 — 자동 슬라이스 및 엔진 연동]",
-      "1. Step A에서 생성한 스프라이트 시트를 받아 행(" + actions.length + "개 동작) × 열(" + frames + "프레임) 단위로 자동 슬라이스해 줘.",
-      "2. 각 프레임의 불필요한 투명 여백을 정리하고, 모든 프레임을 발바닥 중앙(Bottom-Center) 피벗으로 정렬해 줘.",
-      "3. 프레임 좌표, 셀 크기, 피벗(Bottom-Center), 동작별 프레임 구간·FPS·루프 여부를 담은 `sprite.json` 메타데이터를 자동 생성해 줘.",
+      "[2단계 · 코딩 에이전트용 — 자동 누끼 · 슬라이스 · 엔진 연동]",
+      "1. 1단계 결과 시트를 스크립트로 받아 외곽 연결 영역 기준 자동 누끼(Flood-Fill) 처리해 줘.",
+      "2. 행(" + actions.length + "개 동작) × 열(" + frames + "프레임) 균일 셀로 슬라이스하고 투명 여백을 정리해 줘.",
+      "3. 모든 프레임을 발바닥 중앙(Bottom-Center) 피벗 기준으로 정렬하고, 프레임 좌표·크기·피벗·동작별 구간/루프를 담은 `sprite.json` 메타데이터를 생성해 줘.",
       "4. " + engineGuide,
-      "5. 별도 작업 브랜치에서 구현하고, 적용 전후 스크린샷으로 발바닥 접지 흔들림·프레임 튐·얼굴/실루엣 뭉개짐 여부를 육안 검수한 뒤 결과를 보고해 줘.",
-      "6. 유료 구독·유료 크레딧 도구는 사용하지 말고 무료·오픈소스 도구만 사용해 줘."
+      "5. 별도 작업 브랜치로 분리해 작업하고, 적용 전후 스크린샷 육안 검수(머리 크기·발바닥 접지·흔들림 확인) 및 최대 프레임 멈춤(ms) 점검 결과를 보고해 줘."
     );
 
     return {
-      pipeline: "sprite_2d",
-      title: "2D 무료 스프라이트 시트 연동",
+      mode: "sprite_2d",
+      title: "2D 동작 스프라이트 시트 → 엔진 연동",
       summary: engine.label + " · " + actionLabels + " · 각 " + frames + "프레임 (" + assetCtx.filename + ")",
       contextBadges: buildContextBadges(assetCtx),
       isHeadSlot: false,
@@ -289,117 +303,29 @@
     };
   }
 
-  function buildTrellis3dPrompt(opts, assetCtx) {
-    var engine = findById(ENGINES_3D, opts.engine3d);
-    var rigger = findById(RIGGERS_3D, opts.rigger3d);
-    var motions = normalizeMulti(opts.motions3d, MOTIONS_3D, ["idle", "walk"]);
-    var pixelLevel = findById(PIXEL_LEVELS_3D, opts.pixelLevel3d);
-    var motionLabels = motions.map(function (m) { return m.label; }).join(", ");
+  function buildMultidir2dPrompt(opts, assetCtx) {
+    var dirSet = findById(DIR_SETS_2D, opts.dirSet2d);
+    var engine = findById(ENGINES_2D_DIR, opts.engineDir2d);
 
-    var engineLoaderLine = engine.id === "godot4"
-      ? "완성된 단일 `.glb`를 프로젝트 모델 폴더에 배치하고, Godot 4 `AnimationPlayer`로 선택 모션(" + motionLabels + ") 클립 바인딩과 상태 전환을 연결해 줘."
-      : "완성된 단일 `.glb`를 프로젝트 모델 폴더에 배치하고, Three.js `GLTFLoader` + `AnimationMixer`로 선택 모션(" + motionLabels + ") 클립 바인딩과 상태 전환을 연결해 줘.";
-
-    var shaderLine;
-    if (pixelLevel.id === "retro") {
-      shaderLine = engine.id === "godot4"
-        ? "Godot 4 Pixel Shader에 깍두기 레트로 강도(`pixelSize 4~6`)와 Nearest 필터링을 적용해 줘."
-        : "Three.js `RenderPixelatedPass`에 깍두기 레트로 강도(`pixelSize 4~6`)와 Nearest 필터링을 적용해 줘.";
-    } else if (pixelLevel.id === "off") {
-      shaderLine = "픽셀화 셰이더는 끄기(OFF) 상태로 두고, 깔끔한 매트/셀셰이딩 원본 3D 렌더링을 유지해 줘.";
+    var engineGuide;
+    if (engine.id === "godot4") {
+      engineGuide = "Godot 4에서 이동 입력 벡터(`velocity` / `Input.get_vector`) 각도에 따라 방향별 스프라이트를 전환하는 로직을 연결해 줘.";
+    } else if (engine.id === "phaser") {
+      engineGuide = "Phaser에서 이동 입력 벡터(`vx`, `vy`)에 따라 방향별 텍스처·프레임을 전환하는 로직을 연결해 줘.";
+    } else if (engine.id === "canvas") {
+      engineGuide = "HTML5 Canvas 이동 루프에서 입력 방향 벡터(`dx`, `dy`)에 따라 방향별 스탠딩 이미지를 전환하는 로직을 연결해 줘.";
     } else {
-      shaderLine = engine.id === "godot4"
-        ? "Godot 4 Pixel Shader에 선명한 HD-2D 강도(`pixelSize 2~3`)를 적용해 얼굴·눈·장비 실루엣 가독성을 지켜 줘."
-        : "Three.js `RenderPixelatedPass`에 선명한 HD-2D 강도(`pixelSize 2~3`)를 적용해 얼굴·눈·장비 실루엣 가독성을 지켜 줘.";
+      engineGuide = "Three.js의 2D/빌보드 캐릭터에서 이동 입력 벡터와 카메라 기준 각도에 따라 방향별 텍스처를 전환하는 로직을 연결해 줘.";
     }
 
-    var socketLine = engine.id === "godot4"
-      ? "6슬롯(`head`, `rarm`, `larm`, `core`, `legs`, `shell`) 본 소켓을 `BoneAttachment3D` 노드(Three.js `bone.add` 대응 구조)로 매핑해 줘."
-      : "6슬롯(`head`, `rarm`, `larm`, `core`, `legs`, `shell`) 본 소켓을 각 본 노드의 `bone.add(socketAnchor)` 방식으로 매핑해 줘.";
-
-    var pngHint = assetCtx.filename.indexOf("1024") !== -1
-      ? assetCtx.filename
-      : assetCtx.filename + " (3D 변환 시 1024×1024 투명 PNG `asset_trellis_1024.png` 권장)";
-
     var lines = [
-      "[0원 파이프라인: 로컬 TRELLIS.2 + " + rigger.label + " 무료 3D 픽셀화 연동]",
+      "[단독 AI 에셋화: 2D 다방향 시트 → 이동 방향 연동]",
       "",
       "[에셋 정보]",
       "- 기준 파일: " + assetCtx.filename,
       "- 출력 규격: " + assetCtx.sizeLabel,
-      "- 픽셀화 상태: " + assetCtx.pixelLabel,
-      "- 대상 엔진: " + engine.label,
-      "- 무료 리깅 도구: " + rigger.label,
-      "- 필요 모션: " + motionLabels + " (" + motions.length + "종)",
-      "- 픽셀화 강도: " + pixelLevel.label
-    ];
-
-    if (assetCtx.projectBits.length > 0) {
-      lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
-    }
-
-    lines.push(
-      "",
-      "[Step A · 로컬 0원 변환 체크리스트 (무료·오픈소스 전용)]",
-      "1. 방금 저장한 투명 PNG(" + pngHint + ")를 로컬 오픈소스 TRELLIS.2(MIT)에 투입해 3D 메쉬(`.glb`)를 생성해 줘.",
-      "2. 필요 시 무료 Blender에서 정면 방향, 캐릭터 키 스케일, 발바닥 원점(0, 0, 0) 정렬만 정리해 줘.",
-      "3. " + rigger.label + "에 메쉬를 올려 무료 오토리깅을 진행하고, 선택 모션(" + motionLabels + ")을 적용한 뒤 애니메이션 클립을 포함한 단일 `.glb` 파일로 저장해 줘.",
-      "",
-      "[Step B · 안티그래비티/코딩 에이전트용 — 엔진 연동 · 픽셀화 · 본 소켓 · 검수]",
-      "1. " + engineLoaderLine,
-      "2. " + shaderLine,
-      "3. " + socketLine + (assetCtx.slotCount || assetCtx.equipmentNote ? " (프로젝트 기준: " + [assetCtx.slotCount, assetCtx.equipmentNote].filter(Boolean).join(" / ") + ")" : ""),
-      "4. 기존 `main`을 직접 건드리지 말고 별도 작업 브랜치로 분리해 작업해 줘.",
-      "5. 실행 중 최대 프레임 멈춤(ms)을 측정하고, 적용 전후 스크린샷 비교 육안 검수(실루엣·접지·본 소켓 위치·얼굴 가독성 확인) 결과를 보고해 줘.",
-      "6. 유료 구독·유료 크레딧 도구는 사용하지 말고 무료·오픈소스 도구만 사용해 줘."
-    );
-
-    return {
-      pipeline: "trellis_3d",
-      title: "로컬 TRELLIS.2 + Mixamo 무료 3D 픽셀화 연동",
-      summary: engine.label + " · " + rigger.label + " · " + motionLabels + " · " + pixelLevel.label,
-      contextBadges: buildContextBadges(assetCtx),
-      isHeadSlot: false,
-      promptText: lines.map(sanitizeText).join("\n")
-    };
-  }
-
-  function buildEquip6SlotPrompt(opts, assetCtx) {
-    var slot = findById(EQUIP_SLOTS, opts.equipSlot);
-    var method = findById(EQUIP_METHODS, opts.equipMethod);
-    var engine = findById(ENGINES_EQUIP, opts.engineEquip);
-    var isHead = slot.id === "head";
-
-    var stepALines = method.id === "2d_overlay"
-      ? [
-          "[Step A · 0원 장비 파일 준비 (2D 오버레이)]",
-          "1. 방금 저장한 단독 장비 투명 PNG(" + assetCtx.filename + ")의 장착 결합면(손잡이/스트랩/마운트) 기준 피벗 좌표를 확인해 줘.",
-          "2. 불필요한 여백이 없는지 점검한 뒤 프로젝트의 2D 장비 에셋 폴더에 배치해 줘."
-        ]
-      : [
-          "[Step A · 0원 장비 파일 준비 (로컬 TRELLIS.2 .glb)]",
-          "1. 방금 저장한 단독 장비 투명 PNG(" + assetCtx.filename + ")를 로컬 오픈소스 TRELLIS.2(MIT)에 투입해 `.glb` 장비 파일로 변환해 줘.",
-          "2. 필요 시 무료 Blender에서 결합면·손잡이·마운트 기준 피벗과 캐릭터 비율에 맞는 크기를 정리해 줘."
-        ];
-
-    var mappingLine;
-    if (method.id === "2d_overlay") {
-      mappingLine = "단독 장비 PNG(" + assetCtx.filename + ")를 `" + slot.label + "` 슬롯 레이어에 매핑하고, 캐릭터 본체 피벗·앞뒤 그리기 순서와 동기화해 줘.";
-    } else if (engine.id === "godot4") {
-      mappingLine = "변환된 장비 `.glb`를 `" + slot.label + "` 슬롯(" + slot.boneHint + ")에 `BoneAttachment3D` 소켓 노드(Three.js `bone.add` 대응 구조)로 매핑해 줘.";
-    } else {
-      mappingLine = "변환된 장비 `.glb`를 `" + slot.label + "` 슬롯(" + slot.boneHint + ")에 `bone.add(equipMesh)` 방식으로 매핑해 줘.";
-    }
-
-    var lines = [
-      "[0원 파이프라인: 6슬롯 무료 장비 파츠 장착 연동]",
-      "",
-      "[에셋 정보]",
-      "- 기준 파일: " + assetCtx.filename,
-      "- 출력 규격: " + assetCtx.sizeLabel,
-      "- 픽셀화 상태: " + assetCtx.pixelLabel,
-      "- 장착 슬롯: " + slot.label,
-      "- 적용 방식: " + method.label,
+      "- 픽셀화 상태: " + assetCtx.pixelStatusText,
+      "- 방향 구성: " + dirSet.label + " — " + dirSet.directions,
       "- 대상 엔진: " + engine.label
     ];
 
@@ -407,30 +333,194 @@
       lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
     }
 
-    lines.push("");
-    for (var i = 0; i < stepALines.length; i++) {
-      lines.push(stepALines[i]);
+    lines.push(
+      "",
+      "[1단계 · 대화형 이미지 AI용 — 다방향 스탠딩 기준 시트 생성]",
+      "방금 저장한 기준 그림(" + assetCtx.filename + ") 1장을 고정해서 " + dirSet.directions + " 스탠딩 시트를 한 줄 균일 칸으로 만들어 줘.",
+      "1. 모든 방향에서 얼굴 특징, 머리 크기, 신체 비율, 전체 높이(정수리~발바닥), 색감, 의상 디테일을 100% 일치시켜 줘.",
+      "2. 비대칭 장비나 좌우 다른 장식이 있을 때 단순 좌우 반전(통째 미러링)을 금지하고, 캐릭터 본인의 좌우 기준으로 손바닥·엄지·장비 위치가 뒤바뀌지 않게 그려 줘.",
+      "3. 그림자 없는 단색 배경 위에 각 방향을 같은 간격과 같은 발바닥 선으로 배치해 줘."
+    );
+
+    if (assetCtx.equipmentNote) {
+      lines.push("4. 장비 메모(" + assetCtx.equipmentNote + ")가 보이는 각도와 좌우 장착 위치가 모든 방향에서 일관되게 이어지도록 그려 줘.");
     }
 
     lines.push(
       "",
-      "[Step B · 안티그래비티/코딩 에이전트용 — 슬롯 매핑 · 착용 UI · 검수]",
-      "1. " + mappingLine,
-      "2. 인게임 착용/해제 UI 토글을 연결해 런타임에 `" + slot.label + "` 장비가 즉시 장착·해제되도록 구현해 줘."
+      "[2단계 · 코딩 에이전트용 — 방향 분할 및 이동 전환 연동]",
+      "1. 1단계 결과 시트를 외곽 연결 영역 기준 자동 누끼(Flood-Fill) 처리한 뒤 " + dirSet.count + "개 방향으로 분할해 줘.",
+      "2. 모든 방향 이미지를 발바닥 중앙(Bottom-Center) 피벗 기준으로 정렬해 방향 전환 시 캐릭터가 튀지 않게 맞춰 줘.",
+      "3. " + engineGuide,
+      "4. 별도 작업 브랜치로 분리해 작업하고, 방향 전환 전후 스크린샷 육안 검수(비대칭 장비·손 위치·발바닥 정렬 확인) 결과를 보고해 줘."
+    );
+
+    return {
+      mode: "multidir_2d",
+      title: "2D 다방향 시트 → 이동 방향 연동",
+      summary: dirSet.label + " · " + engine.label + " (" + assetCtx.filename + ")",
+      contextBadges: buildContextBadges(assetCtx),
+      isHeadSlot: false,
+      promptText: lines.map(sanitizeText).join("\n")
+    };
+  }
+
+  function buildChar3dPrompt(opts, assetCtx) {
+    var buildMode = findById(BUILD_MODES_3D, opts.buildMode3d);
+    var engine = findById(ENGINES_3D, opts.engine3d);
+    var style = findById(STYLES_3D, opts.style3d);
+    var motions = normalizeMulti(opts.motions3d, MOTIONS_3D, ["idle", "walk"]);
+    var motionLabels = motions.map(function (m) { return m.label; }).join(", ");
+
+    var pngHint = assetCtx.filename.indexOf("1024") !== -1
+      ? assetCtx.filename
+      : assetCtx.filename + " (1024×1024 정사각형 기준본 `asset_square_1024.png` 권장)";
+
+    var step2BuildLine;
+    if (buildMode.id === "glb_ready") {
+      if (engine.id === "godot4") {
+        step2BuildLine = "보유하거나 준비한 범용 `.glb` 모델을 Godot 4에 임포트하고 `AnimationPlayer`로 선택 모션(" + motionLabels + ") 상태 머신을 연결해 줘.";
+      } else if (engine.id === "unity") {
+        step2BuildLine = "보유하거나 준비한 범용 `.glb` 모델을 Unity에 임포트하고 `Animator` 컨트롤러로 선택 모션(" + motionLabels + ") 상태 머신을 연결해 줘.";
+      } else {
+        step2BuildLine = "보유하거나 준비한 범용 `.glb` 모델을 Three.js `GLTFLoader` + `AnimationMixer`로 로드하고 선택 모션(" + motionLabels + ") 상태 머신을 연결해 줘.";
+      }
+    } else {
+      if (engine.id === "godot4") {
+        step2BuildLine = "별도 외부 3D 툴 없이 Godot 4 코드(`MeshInstance3D`·계층 `Node3D`)만으로 정면·측면·후면 기준본의 비율·색감·파츠 구조를 해석해 로우폴리·복셀 코드 메시 캐릭터를 직접 조립하고, 선택 모션(" + motionLabels + ") 프로시저럴 관절 애니메이션 상태 머신을 구현해 줘.";
+      } else if (engine.id === "unity") {
+        step2BuildLine = "별도 외부 3D 툴 없이 Unity C# 스크립트(기본 프리미티브/커스텀 `Mesh` 계층 `Transform`)만으로 정면·측면·후면 기준본의 비율·색감·파츠 구조를 해석해 로우폴리·복셀 코드 메시 캐릭터를 직접 조립하고, 선택 모션(" + motionLabels + ") 프로시저럴 관절 애니메이션 상태 머신을 구현해 줘.";
+      } else {
+        step2BuildLine = "별도 외부 3D 툴 없이 Three.js 코드(`Group`·`BoxGeometry`/`BufferGeometry` 계층)만으로 정면·측면·후면 기준본의 비율·색감·파츠 구조를 해석해 로우폴리·복셀 코드 메시 캐릭터를 직접 조립하고, 선택 모션(" + motionLabels + ") 프로시저럴 관절 애니메이션 상태 머신을 구현해 줘.";
+      }
+    }
+
+    var styleLine;
+    if (style.id === "toon") {
+      styleLine = "렌더링 스타일은 **카툰·셀셰이딩**(`" + (engine.id === "threejs" ? "MeshToonMaterial" : engine.id === "godot4" ? "StandardMaterial3D Toon Shading / Cel Shader" : "Toon/Stepped Ramp Shader") + "`)으로 맞추고 실루엣 외곽선·명암 단계를 선명하게 표현해 줘.";
+    } else if (style.id === "pbr") {
+      styleLine = "렌더링 스타일은 **기본 PBR**(`" + (engine.id === "threejs" ? "MeshStandardMaterial" : engine.id === "godot4" ? "StandardMaterial3D PBR" : "Standard/Lit PBR Material") + "`)로 맞추고 과도한 반사 없이 원화 재질 느낌을 유지해 줘.";
+    } else {
+      styleLine = "렌더링 스타일은 **픽셀화 3D (깍두기/HD-2D)**(`" + (engine.id === "threejs" ? "RenderPixelatedPass 또는 저해상도 RenderTarget + NearestFilter" : engine.id === "godot4" ? "SubViewport 저해상도/Pixel Shader + Nearest 필터" : "저해상도 RenderTexture + Point 필터") + "`)로 적용해 얼굴·눈·장비 실루엣 가독성을 확인해 줘.";
+    }
+
+    var socketLine = engine.id === "godot4"
+      ? "장비 슬롯 부착용 본/소켓 포인트(`head`, `rarm`, `larm`, `core`, `legs`, `shell`)를 `Node3D`/`BoneAttachment3D` 앵커로 정의해 줘."
+      : engine.id === "unity"
+        ? "장비 슬롯 부착용 본/소켓 포인트(`head`, `rarm`, `larm`, `core`, `legs`, `shell`)를 관절 `Transform` 소켓 노드로 정의해 줘."
+        : "장비 슬롯 부착용 본/소켓 포인트(`head`, `rarm`, `larm`, `core`, `legs`, `shell`)를 각 관절 `Object3D`/`Group`의 자식 소켓 노드로 정의해 줘.";
+
+    var lines = [
+      "[단독 AI 에셋화: 3D 캐릭터 에셋화 → 엔진 연동]",
+      "",
+      "[에셋 정보]",
+      "- 기준 파일: " + assetCtx.filename,
+      "- 출력 규격: " + assetCtx.sizeLabel,
+      "- 픽셀화 상태: " + assetCtx.pixelStatusText,
+      "- 3D 제작 방식: " + buildMode.label,
+      "- 대상 엔진: " + engine.label,
+      "- 렌더링 스타일: " + style.label,
+      "- 필요 모션: " + motionLabels + " (" + motions.length + "종)"
+    ];
+
+    if (assetCtx.projectBits.length > 0) {
+      lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
+    }
+
+    lines.push(
+      "",
+      "[1단계 · 대화형 이미지 AI용 — 3D 입체 구조 참조용 측면·후면 기준본 정리]",
+      "방금 저장한 1024×1024 투명 A-포즈 정면 기준본(" + pngHint + ")을 첨부할게.",
+      "1. 정면 기준본과 머리 크기, 신체 비율, 전체 높이(정수리~발바닥 정렬), 색감, 의상 디테일이 100% 일치하는 **측면(Side)·후면(Back) 기준본**을 정리해 줘.",
+      "2. 원근 왜곡 없는 직교 시점, 단색 무그림자 배경, 좌우 비대칭 파츠 일관성을 유지하고 기준에 없는 장식은 임의로 추가하지 마.",
+      "",
+      "[2단계 · 코딩 에이전트용 — 단독 3D 구현 · 셰이더 · 소켓 · 검수]",
+      "1. " + step2BuildLine,
+      "2. " + styleLine,
+      "3. " + socketLine + (assetCtx.slotCount || assetCtx.equipmentNote ? " (프로젝트 기준: " + [assetCtx.slotCount, assetCtx.equipmentNote].filter(Boolean).join(" / ") + ")" : ""),
+      "4. 기존 `main`을 직접 건드리지 말고 별도 작업 브랜치로 분리해 구현해 줘.",
+      "5. 실행 중 최대 프레임 멈춤(ms)을 측정하고, 적용 전후 스크린샷 비교 육안 검수(비율·접지·얼굴 시인성·소켓 위치 확인) 결과를 보고해 줘."
+    );
+
+    return {
+      mode: "char_3d",
+      title: "3D 캐릭터 에셋화 → 엔진 연동",
+      summary: buildMode.id === "code_mesh"
+        ? "단독 코드 메시 · " + engine.label + " · " + style.label
+        : "범용 .glb 연동 · " + engine.label + " · " + style.label,
+      contextBadges: buildContextBadges(assetCtx),
+      isHeadSlot: false,
+      promptText: lines.map(sanitizeText).join("\n")
+    };
+  }
+
+  function buildEquipUniversalPrompt(opts, assetCtx) {
+    var method = findById(EQUIP_METHODS, opts.equipMethod);
+    var slot = findById(EQUIP_SLOTS, opts.equipSlot);
+    var engine = findById(ENGINES_EQUIP, opts.engineEquip);
+    var isHead = slot.id === "head";
+
+    var bindLine;
+    if (method.id === "2d_overlay") {
+      bindLine = "단독 장비 PNG(" + assetCtx.filename + ")를 **2D 앵커·Draw Order JSON**으로 정의하고, " + engine.label + "에서 `" + slot.label + "` 슬롯 레이어와 캐릭터 피벗·앞뒤 그리기 순서에 바인딩해 줘.";
+    } else if (engine.id === "phaser") {
+      bindLine = "Phaser(2D/WebGL 기반) 환경이므로 `" + slot.label + "` 슬롯(" + slot.socketHint + ")은 2D 앵커·Draw Order 오버레이 또는 커스텀 3D 레이어 소켓으로 바인딩해 줘.";
+    } else if (engine.id === "godot4") {
+      bindLine = "`" + slot.label + "` 슬롯(" + slot.socketHint + ")에 코드 메시 또는 범용 `.glb` 장비를 Godot 4 본·소켓 노드(`BoneAttachment3D` / `Node3D`)로 부착해 줘.";
+    } else if (engine.id === "unity") {
+      bindLine = "`" + slot.label + "` 슬롯(" + slot.socketHint + ")에 코드 메시 또는 범용 `.glb` 장비를 Unity 관절 `Transform` 소켓 노드로 부착해 줘.";
+    } else {
+      bindLine = "`" + slot.label + "` 슬롯(" + slot.socketHint + ")에 코드 메시 또는 범용 `.glb` 장비를 Three.js `Object3D`/`Group` 본·소켓 노드에 부착해 줘.";
+    }
+
+    var lines = [
+      "[단독 AI 에셋화: 장비·파츠(2D / 3D 공용) → 슬롯 장착 연동]",
+      "",
+      "[에셋 정보]",
+      "- 기준 파일: " + assetCtx.filename,
+      "- 출력 규격: " + assetCtx.sizeLabel,
+      "- 픽셀화 상태: " + assetCtx.pixelStatusText,
+      "- 적용 방식: " + method.label,
+      "- 장착 슬롯: " + slot.label,
+      "- 대상 엔진: " + engine.label
+    ];
+
+    if (assetCtx.projectBits.length > 0) {
+      lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
+    }
+
+    lines.push(
+      "",
+      "[1단계 · 대화형 이미지 AI용 — 단독 장비 파츠 생성]",
+      "캐릭터 본체, 팔, 손, 얼굴을 절대 그리지 말고 **단독 장비 파츠만** 그림자 없는 단색 배경 중앙에 생성해 줘. (화풍·색감은 " + assetCtx.filename + " 기준 유지)",
+      "1. 실제 장착 결합면(손잡이, 스트랩, 마운트)이 명확히 보이도록 정면 또는 3/4 각도로 배치해 줘."
     );
 
     if (isHead) {
-      lines.push("3. [Face-First · 얼굴 가림 금지 규칙 (머리 슬롯 필수)] 머리(head) 슬롯 장비는 캐릭터의 눈과 얼굴 핵심 실루엣을 절대 가리지 않도록 위치·오프셋·스케일을 제한하고, 가림이 생기면 상단·측면 오프셋 또는 개방형 배치로 조정해 줘.");
-      lines.push("4. 별도 작업 브랜치에서 구현하고, 인게임 착용 전후 스크린샷을 비교해 결합면 밀착·관통·공중 뜸 여부와 **얼굴 가림 없음**을 반드시 육안 검수한 뒤 보고해 줘.");
-    } else {
-      lines.push("3. 별도 작업 브랜치에서 구현하고, 인게임 착용 전후 스크린샷을 비교해 결합면 밀착·관통·공중 뜸 여부를 육안 검수한 뒤 보고해 줘.");
+      lines.push("2. [Face-First · 얼굴 가림 금지 규칙 (머리 슬롯 필수)] 머리(head) 장비는 캐릭터의 눈과 얼굴 핵심 실루엣을 절대 가리지 않도록 개방형 구조 또는 이마/상단 배치로 생성해 줘.");
     }
 
-    lines.push((isHead ? "5. " : "4. ") + "유료 구독·유료 크레딧 도구는 사용하지 말고 무료·오픈소스 도구만 사용해 줘.");
+    if (assetCtx.equipmentNote) {
+      lines.push((isHead ? "3. " : "2. ") + "장비 메모(" + assetCtx.equipmentNote + ")에 적힌 특징과 비율을 정확히 반영해 줘.");
+    }
+
+    lines.push(
+      "",
+      "[2단계 · 코딩 에이전트용 — 슬롯 바인딩 · 착용 UI · 검수]",
+      "1. " + bindLine,
+      "2. 인게임 **착용/해제 UI 토글**을 연결해 런타임에 `" + slot.label + "` 장비가 즉시 장착·해제되도록 구현해 줘."
+    );
+
+    if (isHead) {
+      lines.push("3. [Face-First · 얼굴 가림 금지 규칙 (머리 슬롯 필수)] 장착 오프셋과 스케일을 제한해 캐릭터의 눈·얼굴 핵심 실루엣이 가려지지 않도록 유지하고, 필요 시 상단·측면으로 위치를 보정해 줘.");
+      lines.push("4. 별도 작업 브랜치로 분리해 작업하고, **착용 전후 인게임 스크린샷**을 비교해 결합면 밀착·공중 뜸·관통 여부와 **얼굴 가림 없음**을 반드시 육안 검수한 뒤 보고해 줘.");
+    } else {
+      lines.push("3. 별도 작업 브랜치로 분리해 작업하고, **착용 전후 인게임 스크린샷**을 비교해 결합면 밀착·공중 뜸·관통 여부와 시인성을 육안 검수한 뒤 보고해 줘.");
+    }
 
     return {
-      pipeline: "equip_6slot",
-      title: "6슬롯 무료 장비 파츠 장착 연동",
+      mode: "equip_universal",
+      title: "장비·파츠(2D / 3D 공용) → 슬롯 장착 연동",
       summary: slot.label + " · " + method.label + " · " + engine.label + (isHead ? " · Face-First 적용" : ""),
       contextBadges: buildContextBadges(assetCtx),
       isHeadSlot: isHead,
@@ -443,29 +533,32 @@
     var opts = Object.assign({}, defaults, options || {});
     var assetCtx = deriveAssetContext(processorInfo, projectContext);
 
-    if (opts.pipeline === "trellis_3d") {
-      return buildTrellis3dPrompt(opts, assetCtx);
+    if (opts.mode === "multidir_2d") {
+      return buildMultidir2dPrompt(opts, assetCtx);
     }
-    if (opts.pipeline === "equip_6slot") {
-      return buildEquip6SlotPrompt(opts, assetCtx);
+    if (opts.mode === "char_3d") {
+      return buildChar3dPrompt(opts, assetCtx);
+    }
+    if (opts.mode === "equip_universal") {
+      return buildEquipUniversalPrompt(opts, assetCtx);
     }
     return buildSprite2dPrompt(opts, assetCtx);
   }
 
   return {
-    PAID_TOOL_RE: PAID_TOOL_RE,
-    PIPELINES: PIPELINES,
-    ENGINES_2D: ENGINES_2D,
+    MODES: MODES,
+    ENGINES_2D_SPRITE: ENGINES_2D_SPRITE,
     ACTIONS_2D: ACTIONS_2D,
     FRAMES_2D: FRAMES_2D,
+    DIR_SETS_2D: DIR_SETS_2D,
+    ENGINES_2D_DIR: ENGINES_2D_DIR,
+    BUILD_MODES_3D: BUILD_MODES_3D,
     ENGINES_3D: ENGINES_3D,
-    RIGGERS_3D: RIGGERS_3D,
+    STYLES_3D: STYLES_3D,
     MOTIONS_3D: MOTIONS_3D,
-    PIXEL_LEVELS_3D: PIXEL_LEVELS_3D,
-    EQUIP_SLOTS: EQUIP_SLOTS,
     EQUIP_METHODS: EQUIP_METHODS,
+    EQUIP_SLOTS: EQUIP_SLOTS,
     ENGINES_EQUIP: ENGINES_EQUIP,
-    containsPaidTools: containsPaidTools,
     getDefaultHandoffOptions: getDefaultHandoffOptions,
     buildHandoffPrompt: buildHandoffPrompt
   };

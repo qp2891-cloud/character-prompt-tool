@@ -418,12 +418,12 @@
 
     if (hasImg) {
       lines.push(buildAttachmentOpening(plan));
-      lines.push("첨부 그림의 기존 외형, 얼굴, 비율, 색감, 문양과 마커는 그대로 유지하되 포즈와 배경만 3D 생성용(로컬 TRELLIS.2(MIT)·Mixamo·AccuRIG Image-to-3D 투입용)으로 정리해 줘.");
+      lines.push("첨부 그림의 기존 외형, 얼굴, 비율, 색감, 문양과 마커는 그대로 유지하되 포즈와 배경만 3D 생성용(3D 캐릭터 제작·에셋화 기준용)으로 정리해 줘.");
     } else if (desc) {
-      lines.push("다음 설명을 바탕으로 3D 생성(로컬 TRELLIS.2(MIT)·Mixamo·AccuRIG Image-to-3D)에 바로 투입할 수 있는 캐릭터 정면 기준 그림 한 장을 만들어 줘.");
+      lines.push("다음 설명을 바탕으로 3D 캐릭터 제작·에셋화에 바로 활용할 수 있는 캐릭터 정면 기준 그림 한 장을 만들어 줘.");
       lines.push("캐릭터 설명: \"" + desc + "\"");
     } else {
-      lines.push("3D 생성(로컬 TRELLIS.2(MIT)·Mixamo·AccuRIG Image-to-3D)에 바로 투입할 수 있는 캐릭터 정면 기준 그림 한 장을 만들어 줘.");
+      lines.push("3D 캐릭터 제작·에셋화에 바로 활용할 수 있는 캐릭터 정면 기준 그림 한 장을 만들어 줘.");
     }
 
     lines.push("원근 왜곡 없는 정면 직교(Orthographic) 시점의 완전 대칭 A-포즈로 구성해.");

@@ -179,6 +179,14 @@ def main():
             page.goto(file_url(PROJECT_ROOT / "index.html"))
             page.wait_for_selector("#request-input")
 
+            # Verify app title updated to universal 2D/3D name
+            record(
+                "E2E-00 App title updated to '게임 캐릭터 프롬프트 도구'",
+                page.title() == "게임 캐릭터 프롬프트 도구"
+                and page.inner_text("h1.app-title").strip() == "게임 캐릭터 프롬프트 도구",
+                f"title={page.title()!r}",
+            )
+
             # Initial empty state (no fake character pre-filled, no mandatory settings visible)
             step1_cur = "is-current" in (page.get_attribute("#step-ind-1", "class") or "")
             if SCREENSHOT_DIR is not None:
@@ -598,9 +606,9 @@ def main():
             page.wait_for_selector("#proc-preview-canvas:not([hidden])")
             page.wait_for_timeout(120)
 
-            # Verify exported PNG Blob for TRELLIS.2 1024x1024 preset:
+            # Verify exported PNG Blob for high-res square 1024x1024 preset:
             # valid PNG header, 1024x1024 IHDR, transparent corner (alpha=0), opaque interior ivory preserved (alpha=255)
-            trellis_check = page.evaluate(
+            square_check = page.evaluate(
                 """async () => {
                     const blob = await window.CPT.processor.exportPngBlob();
                     const buf = new Uint8Array(await blob.arrayBuffer());
@@ -622,14 +630,14 @@ def main():
                 }"""
             )
             record(
-                "E2E-27c v0.3 Flood-Fill + TRELLIS 1024x1024 exports valid transparent PNG preserving ivory interior",
-                trellis_check["isPng"]
-                and trellis_check["ihdrW"] == 1024
-                and trellis_check["ihdrH"] == 1024
-                and trellis_check["cornerAlpha"] == 0
-                and trellis_check["centerAlpha"] == 255
-                and trellis_check["filename"] == "asset_trellis_1024.png",
-                str(trellis_check),
+                "E2E-27c v0.3/v0.4 Flood-Fill + Square 1024x1024 exports asset_square_1024.png preserving ivory interior",
+                square_check["isPng"]
+                and square_check["ihdrW"] == 1024
+                and square_check["ihdrH"] == 1024
+                and square_check["cornerAlpha"] == 0
+                and square_check["centerAlpha"] == 255
+                and square_check["filename"] == "asset_square_1024.png",
+                str(square_check),
             )
 
             # Switch to dark test background + custom background + scale 85% -> exported PNG STILL stays transparent!
@@ -724,7 +732,7 @@ def main():
                 )
                 page.set_viewport_size({"width": 1280, "height": 900})
 
-            # --- 10e2. v0.4 Free Asset Handoff Execution Prompt Generator E2E Tests ---
+            # --- 10e2. v0.4 Universal 2D/3D Standalone AI Handoff Generator E2E Tests ---
             # Sync project context from prompt tab first
             page.click("#tab-prompt")
             page.click("#project-details > summary")
@@ -734,42 +742,59 @@ def main():
             page.click("#tab-processor")
             page.wait_for_selector("#proc-handoff-panel:not([hidden])")
 
-            # 1) 2D sprite sheet pipeline live sync + option changes
+            # 1) 2D sprite sheet mode live sync + option changes
             ho_2d_init = page.input_value("#handoff-output")
-            page.click("#ho-2d-eng-phaser")
+            page.click("#ho-2d-eng-canvas")
             page.click("#ho-2d-act-action")
             page.click("#ho-2d-fr-8")
             ho_2d_updated = page.input_value("#handoff-output")
             record(
-                "E2E-27g v0.4 2D sprite handoff syncs filename/project context & updates live",
+                "E2E-27g v0.4 Mode 1 (2D sprite sheet) syncs filename/project context & updates live",
                 ("asset_sprite_128_pixel_64.png" in ho_2d_init)
-                and ("Phaser" in ho_2d_updated)
+                and ("HTML5 Canvas" in ho_2d_updated)
                 and ("공격·채집(Action)" in ho_2d_updated)
                 and ("3행 × 8열" in ho_2d_updated)
+                and ("Flood-Fill" in ho_2d_updated)
+                and ("최대 프레임 멈춤(ms)" in ho_2d_updated)
                 and ("측면" in ho_2d_updated)
                 and ("오른팔 커터" in ho_2d_updated),
             )
 
-            # 2) Local TRELLIS.2 + Mixamo/AccuRIG 3D pixelated pipeline
-            page.click("#handoff-pipe-3d")
-            page.click("#ho-3d-eng-godot4")
-            page.click("#ho-3d-rig-accurig")
-            page.click("#ho-3d-mot-zombie")
-            page.click("#ho-3d-px-retro")
-            ho_3d = page.input_value("#handoff-output")
+            # 2) 2D multi-direction sheet mode
+            page.click("#handoff-mode-2d-dir")
+            page.click("#ho-dir-3")
+            page.click("#ho-dir-eng-godot4")
+            ho_dir = page.input_value("#handoff-output")
             record(
-                "E2E-27h v0.4 3D pixelated handoff switches engine, rigger, motions, & pixel level live",
-                ("TRELLIS.2(MIT)" in ho_3d)
-                and ("AccuRIG (무료)" in ho_3d)
-                and ("AnimationPlayer" in ho_3d)
-                and ("Zombie Walk" in ho_3d)
-                and ("pixelSize 4~6" in ho_3d)
-                and ("BoneAttachment3D" in ho_3d)
-                and ("최대 프레임 멈춤(ms)" in ho_3d),
+                "E2E-27h1 v0.4 Mode 2 (2D multi-direction) updates direction set & engine live",
+                ("정면·측면·후면 3방향" in ho_dir)
+                and ("단순 좌우 반전(통째 미러링)을 금지" in ho_dir)
+                and ("Godot 4" in ho_dir)
+                and ("이동 입력 벡터" in ho_dir),
             )
 
-            # 3) 6-slot free equipment pipeline + head slot Face-First auto rule
-            page.click("#handoff-pipe-equip")
+            # 3) 3D character assetization mode (code mesh vs .glb, style, engine, motions)
+            page.click("#handoff-mode-3d-char")
+            ho_3d_code = page.input_value("#handoff-output")
+            page.click("#ho-3d-build-glb")
+            page.click("#ho-3d-eng-unity")
+            page.click("#ho-3d-style-toon")
+            page.click("#ho-3d-mot-action")
+            ho_3d_glb = page.input_value("#handoff-output")
+            record(
+                "E2E-27h2 v0.4 Mode 3 (3D char) switches code mesh/.glb, engine, style, & motions live",
+                ("로우폴리·복셀 코드 메시" in ho_3d_code)
+                and ("프로시저럴 관절 애니메이션" in ho_3d_code)
+                and ("픽셀화 3D" in ho_3d_code)
+                and ("범용 `.glb` 모델" in ho_3d_glb)
+                and ("Unity" in ho_3d_glb)
+                and ("Animator" in ho_3d_glb)
+                and ("카툰·셀셰이딩" in ho_3d_glb)
+                and ("공격·채집(Action)" in ho_3d_glb),
+            )
+
+            # 4) Universal 2D/3D equipment mode + head slot Face-First auto rule
+            page.click("#handoff-mode-equip")
             page.click("#ho-eq-slot-head")
             head_note_vis = page.is_visible("#handoff-head-note")
             ho_head = page.input_value("#handoff-output")
@@ -778,21 +803,16 @@ def main():
             head_note_after = page.is_visible("#handoff-head-note")
             ho_arm = page.input_value("#handoff-output")
             record(
-                "E2E-27i v0.4 6-slot equipment toggles head Face-First rule and 2D overlay mode",
+                "E2E-27i v0.4 Mode 4 (equipment) toggles head Face-First (step 1 & 2) and 2D overlay",
                 head_note_vis
-                and ("Face-First" in ho_head)
-                and ("얼굴 가림 금지" in ho_head)
+                and ho_head.count("Face-First") == 2
                 and (not head_note_after)
                 and ("오른팔(rarm)" in ho_arm)
-                and ("2D 오버레이 스프라이트 (.png)" in ho_arm)
+                and ("2D 앵커·Draw Order JSON" in ho_arm)
                 and ("Face-First" not in ho_arm),
             )
 
-            # Switch back to head slot with 3D socket for nice screenshot & copy test
-            page.click("#ho-eq-slot-head")
-            page.click("#ho-eq-method-3d")
-
-            # 4) Copy button success and denied fallback
+            # 5) Copy button success and denied fallback
             page.evaluate(
                 """() => {
                     window.__CPT_TEST_HOOKS__ = {};
@@ -827,50 +847,57 @@ def main():
             copy_deny_fb = page.inner_text("#handoff-copy-feedback")
             record(
                 "E2E-27j v0.4 Handoff copy button handles success and clipboard-denial fallback honestly",
-                ("복사했어요" in copy_ok_fb)
+                ("지시문을 복사했어요" in copy_ok_fb)
                 and copied_len > 100
                 and ("Ctrl+C" in copy_deny_fb)
                 and ("복사했어요" not in copy_deny_fb),
                 f"ok={copy_ok_fb!r}, len={copied_len}, deny={copy_deny_fb!r}",
             )
 
-            # 5) Zero paid tool names anywhere in visible DOM or any generated handoff prompt
+            # 6) Forbidden external tool 0-match audit across both tabs DOM and all 4 handoff prompts
             proc_body = page.inner_text("body")
             page.click("#tab-prompt")
             prompt_body = page.inner_text("body")
             page.click("#tab-processor")
-            paid_hits = []
+            forbidden_kws = ("meshy", "tripo", "rodin", "pixellab", "trellis", "mixamo", "accurig", "blender", "spine")
+            forbidden_hits = []
             for label, txt in [
                 ("prompt_dom", prompt_body),
                 ("proc_dom", proc_body),
                 ("ho_2d", ho_2d_updated),
-                ("ho_3d", ho_3d),
+                ("ho_dir", ho_dir),
+                ("ho_3d_code", ho_3d_code),
+                ("ho_3d_glb", ho_3d_glb),
                 ("ho_head", ho_head),
                 ("ho_arm", ho_arm),
             ]:
-                for kw in ("meshy", "tripo", "rodin", "pixellab"):
-                    if kw in txt.lower():
-                        paid_hits.append(f"{label}:{kw}")
+                low = txt.lower()
+                for kw in forbidden_kws:
+                    if kw in low:
+                        forbidden_hits.append(f"{label}:{kw}")
             record(
-                "E2E-27k v0.4 Zero paid tool names across both tabs DOM and all handoff prompts",
-                len(paid_hits) == 0,
-                f"paid_hits={paid_hits}",
+                "E2E-27k v0.4 Zero forbidden external tool names across both tabs DOM and all 4 handoff prompts",
+                len(forbidden_hits) == 0,
+                f"forbidden_hits={forbidden_hits}",
             )
 
-            # 6) Desktop & mobile screenshots of handoff panel + zero horizontal overflow on 375x812
+            # 7) Switch to 3D mode (longest labels) & clean clipboard feedback for desktop/mobile screenshots
+            page.click("#handoff-mode-3d-char")
+            page.click("#ho-3d-build-code")
+            page.evaluate("() => { document.getElementById('handoff-copy-feedback').textContent = ''; document.getElementById('handoff-output').scrollTop = 0; }")
             if SCREENSHOT_DIR is not None:
                 SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
                 page.set_viewport_size({"width": 1280, "height": 900})
                 page.locator("#proc-handoff-panel").scroll_into_view_if_needed()
                 page.wait_for_timeout(120)
-                page.screenshot(path=str(SCREENSHOT_DIR / "v04_handoff_desktop_1280.png"), full_page=False)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v04u_handoff_desktop_1280.png"), full_page=False)
                 page.set_viewport_size({"width": 375, "height": 812})
                 page.locator("#proc-handoff-panel").scroll_into_view_if_needed()
                 page.wait_for_timeout(120)
                 ho_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
-                page.screenshot(path=str(SCREENSHOT_DIR / "v04_handoff_mobile_375.png"), full_page=False)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v04u_handoff_mobile_375.png"), full_page=False)
                 record(
-                    "E2E-27l v0.4 Handoff mobile viewport (375px) has zero horizontal overflow",
+                    "E2E-27l v0.4 Handoff 3D mode mobile viewport (375px) has zero horizontal overflow",
                     ho_overflow <= 1,
                     f"overflow={ho_overflow}px",
                 )

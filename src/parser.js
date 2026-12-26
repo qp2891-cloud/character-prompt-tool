@@ -350,7 +350,7 @@
     if (/멀티뷰|옆\s*[·,/\s]\s*뒷모습|측면\s*(?:및|과|와|·|,)?\s*(?:후면|뒷모습)|옆모습\s*(?:및|과|와|·|,)?\s*뒷모습/i.test(text)) {
       return "pose_3d_multiview";
     }
-    if (/3d\s*용?\s*정면|a\s*-?\s*포즈|\ba\s*pose\b|image\s*-?\s*to\s*-?\s*3d|trellis|mixamo|accurig/i.test(text)) {
+    if (/3d\s*용?\s*정면|a\s*-?\s*포즈|\ba\s*pose\b|image\s*-?\s*to\s*-?\s*3d|3d\s*기준/i.test(text)) {
       return "pose_3d_front";
     }
     if (/단독\s*장비|장비\s*파츠|파츠\s*단독|장비만\s*(?:만들|뽑|그려|제작)|아이템만\s*(?:만들|뽑|그려|제작)|소품만\s*(?:만들|뽑|그려|제작)|본체\s*없이/i.test(text)) {

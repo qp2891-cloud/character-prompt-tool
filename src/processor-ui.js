@@ -31,7 +31,7 @@
     cleanEdge: document.getElementById("proc-clean-edge"),
 
     trim: document.getElementById("proc-trim"),
-    presetTrellis: document.getElementById("proc-preset-trellis"),
+    presetSquare: document.getElementById("proc-preset-square"),
     presetSprite: document.getElementById("proc-preset-sprite"),
     presetOriginal: document.getElementById("proc-preset-original"),
     spriteOpts: document.getElementById("proc-sprite-opts"),
@@ -70,12 +70,14 @@
     downloadFeedback: document.getElementById("proc-download-feedback"),
 
     handoffPanel: document.getElementById("proc-handoff-panel"),
-    handoffPipe2d: document.getElementById("handoff-pipe-2d"),
-    handoffPipe3d: document.getElementById("handoff-pipe-3d"),
-    handoffPipeEquip: document.getElementById("handoff-pipe-equip"),
+    handoffMode2dSprite: document.getElementById("handoff-mode-2d-sprite"),
+    handoffMode2dDir: document.getElementById("handoff-mode-2d-dir"),
+    handoffMode3dChar: document.getElementById("handoff-mode-3d-char"),
+    handoffModeEquip: document.getElementById("handoff-mode-equip"),
     handoffContextStrip: document.getElementById("handoff-context-strip"),
-    handoffOpts2d: document.getElementById("handoff-opts-2d"),
-    handoffOpts3d: document.getElementById("handoff-opts-3d"),
+    handoffOpts2dSprite: document.getElementById("handoff-opts-2d-sprite"),
+    handoffOpts2dDir: document.getElementById("handoff-opts-2d-dir"),
+    handoffOpts3dChar: document.getElementById("handoff-opts-3d-char"),
     handoffOptsEquip: document.getElementById("handoff-opts-equip"),
     handoffHeadNote: document.getElementById("handoff-head-note"),
     handoffSummary: document.getElementById("handoff-summary"),
@@ -86,6 +88,7 @@
     ho2dEngThreejs: document.getElementById("ho-2d-eng-threejs"),
     ho2dEngGodot4: document.getElementById("ho-2d-eng-godot4"),
     ho2dEngPhaser: document.getElementById("ho-2d-eng-phaser"),
+    ho2dEngCanvas: document.getElementById("ho-2d-eng-canvas"),
     ho2dActIdle: document.getElementById("ho-2d-act-idle"),
     ho2dActWalk: document.getElementById("ho-2d-act-walk"),
     ho2dActRun: document.getElementById("ho-2d-act-run"),
@@ -95,29 +98,39 @@
     ho2dFr6: document.getElementById("ho-2d-fr-6"),
     ho2dFr8: document.getElementById("ho-2d-fr-8"),
 
+    hoDir2: document.getElementById("ho-dir-2"),
+    hoDir3: document.getElementById("ho-dir-3"),
+    hoDir4: document.getElementById("ho-dir-4"),
+    hoDirEngThreejs: document.getElementById("ho-dir-eng-threejs"),
+    hoDirEngGodot4: document.getElementById("ho-dir-eng-godot4"),
+    hoDirEngPhaser: document.getElementById("ho-dir-eng-phaser"),
+    hoDirEngCanvas: document.getElementById("ho-dir-eng-canvas"),
+
+    ho3dBuildCode: document.getElementById("ho-3d-build-code"),
+    ho3dBuildGlb: document.getElementById("ho-3d-build-glb"),
     ho3dEngThreejs: document.getElementById("ho-3d-eng-threejs"),
     ho3dEngGodot4: document.getElementById("ho-3d-eng-godot4"),
-    ho3dRigMixamo: document.getElementById("ho-3d-rig-mixamo"),
-    ho3dRigAccurig: document.getElementById("ho-3d-rig-accurig"),
+    ho3dEngUnity: document.getElementById("ho-3d-eng-unity"),
+    ho3dStylePixel: document.getElementById("ho-3d-style-pixel"),
+    ho3dStyleToon: document.getElementById("ho-3d-style-toon"),
+    ho3dStylePbr: document.getElementById("ho-3d-style-pbr"),
     ho3dMotIdle: document.getElementById("ho-3d-mot-idle"),
     ho3dMotWalk: document.getElementById("ho-3d-mot-walk"),
     ho3dMotRun: document.getElementById("ho-3d-mot-run"),
-    ho3dMotZombie: document.getElementById("ho-3d-mot-zombie"),
-    ho3dMotAttack: document.getElementById("ho-3d-mot-attack"),
-    ho3dPxHd2d: document.getElementById("ho-3d-px-hd2d"),
-    ho3dPxRetro: document.getElementById("ho-3d-px-retro"),
-    ho3dPxOff: document.getElementById("ho-3d-px-off"),
+    ho3dMotAction: document.getElementById("ho-3d-mot-action"),
 
+    hoEqMethod2d: document.getElementById("ho-eq-method-2d"),
+    hoEqMethod3d: document.getElementById("ho-eq-method-3d"),
     hoEqSlotHead: document.getElementById("ho-eq-slot-head"),
     hoEqSlotRarm: document.getElementById("ho-eq-slot-rarm"),
     hoEqSlotLarm: document.getElementById("ho-eq-slot-larm"),
     hoEqSlotCore: document.getElementById("ho-eq-slot-core"),
     hoEqSlotLegs: document.getElementById("ho-eq-slot-legs"),
     hoEqSlotShell: document.getElementById("ho-eq-slot-shell"),
-    hoEqMethod3d: document.getElementById("ho-eq-method-3d"),
-    hoEqMethod2d: document.getElementById("ho-eq-method-2d"),
     hoEqEngThreejs: document.getElementById("ho-eq-eng-threejs"),
-    hoEqEngGodot4: document.getElementById("ho-eq-eng-godot4")
+    hoEqEngGodot4: document.getElementById("ho-eq-eng-godot4"),
+    hoEqEngUnity: document.getElementById("ho-eq-eng-unity"),
+    hoEqEngPhaser: document.getElementById("ho-eq-eng-phaser")
   };
 
   if (!el.tabPrompt || !el.tabProcessor || !el.previewCanvas) {
@@ -136,7 +149,7 @@
     tolerance: 24,
     cleanEdge: true,
     trimEnabled: true,
-    preset: "trellis_1024", // "trellis_1024" | "sprite_2d" | "original"
+    preset: "square_1024", // "square_1024" | "sprite_2d" | "original"
     spriteSize: 128,
     align: "bottom-center",
     pixelateEnabled: false,
@@ -219,18 +232,21 @@
     if (!AH || !state.handoff || !el.handoffOutput) return;
     var ho = state.handoff;
 
-    setToggleBtn(el.handoffPipe2d, ho.pipeline === "sprite_2d");
-    setToggleBtn(el.handoffPipe3d, ho.pipeline === "trellis_3d");
-    setToggleBtn(el.handoffPipeEquip, ho.pipeline === "equip_6slot");
+    setToggleBtn(el.handoffMode2dSprite, ho.mode === "sprite_2d");
+    setToggleBtn(el.handoffMode2dDir, ho.mode === "multidir_2d");
+    setToggleBtn(el.handoffMode3dChar, ho.mode === "char_3d");
+    setToggleBtn(el.handoffModeEquip, ho.mode === "equip_universal");
 
-    if (el.handoffOpts2d) el.handoffOpts2d.hidden = ho.pipeline !== "sprite_2d";
-    if (el.handoffOpts3d) el.handoffOpts3d.hidden = ho.pipeline !== "trellis_3d";
-    if (el.handoffOptsEquip) el.handoffOptsEquip.hidden = ho.pipeline !== "equip_6slot";
+    if (el.handoffOpts2dSprite) el.handoffOpts2dSprite.hidden = ho.mode !== "sprite_2d";
+    if (el.handoffOpts2dDir) el.handoffOpts2dDir.hidden = ho.mode !== "multidir_2d";
+    if (el.handoffOpts3dChar) el.handoffOpts3dChar.hidden = ho.mode !== "char_3d";
+    if (el.handoffOptsEquip) el.handoffOptsEquip.hidden = ho.mode !== "equip_universal";
 
-    // 2D options
+    // Mode 1: 2D sprite sheet
     setToggleBtn(el.ho2dEngThreejs, ho.engine2d === "threejs");
     setToggleBtn(el.ho2dEngGodot4, ho.engine2d === "godot4");
     setToggleBtn(el.ho2dEngPhaser, ho.engine2d === "phaser");
+    setToggleBtn(el.ho2dEngCanvas, ho.engine2d === "canvas");
     setToggleBtn(el.ho2dActIdle, ho.actions2d.indexOf("idle") !== -1);
     setToggleBtn(el.ho2dActWalk, ho.actions2d.indexOf("walk") !== -1);
     setToggleBtn(el.ho2dActRun, ho.actions2d.indexOf("run") !== -1);
@@ -240,31 +256,42 @@
     setToggleBtn(el.ho2dFr6, ho.frames2d === 6);
     setToggleBtn(el.ho2dFr8, ho.frames2d === 8);
 
-    // 3D options
+    // Mode 2: 2D multi-direction sheet
+    setToggleBtn(el.hoDir2, ho.dirSet2d === "dir2");
+    setToggleBtn(el.hoDir3, ho.dirSet2d === "dir3");
+    setToggleBtn(el.hoDir4, ho.dirSet2d === "dir4");
+    setToggleBtn(el.hoDirEngThreejs, ho.engineDir2d === "threejs");
+    setToggleBtn(el.hoDirEngGodot4, ho.engineDir2d === "godot4");
+    setToggleBtn(el.hoDirEngPhaser, ho.engineDir2d === "phaser");
+    setToggleBtn(el.hoDirEngCanvas, ho.engineDir2d === "canvas");
+
+    // Mode 3: 3D character assetization
+    setToggleBtn(el.ho3dBuildCode, ho.buildMode3d === "code_mesh");
+    setToggleBtn(el.ho3dBuildGlb, ho.buildMode3d === "glb_ready");
     setToggleBtn(el.ho3dEngThreejs, ho.engine3d === "threejs");
     setToggleBtn(el.ho3dEngGodot4, ho.engine3d === "godot4");
-    setToggleBtn(el.ho3dRigMixamo, ho.rigger3d === "mixamo");
-    setToggleBtn(el.ho3dRigAccurig, ho.rigger3d === "accurig");
+    setToggleBtn(el.ho3dEngUnity, ho.engine3d === "unity");
+    setToggleBtn(el.ho3dStylePixel, ho.style3d === "pixel_3d");
+    setToggleBtn(el.ho3dStyleToon, ho.style3d === "toon");
+    setToggleBtn(el.ho3dStylePbr, ho.style3d === "pbr");
     setToggleBtn(el.ho3dMotIdle, ho.motions3d.indexOf("idle") !== -1);
     setToggleBtn(el.ho3dMotWalk, ho.motions3d.indexOf("walk") !== -1);
     setToggleBtn(el.ho3dMotRun, ho.motions3d.indexOf("run") !== -1);
-    setToggleBtn(el.ho3dMotZombie, ho.motions3d.indexOf("zombie_walk") !== -1);
-    setToggleBtn(el.ho3dMotAttack, ho.motions3d.indexOf("attack_cut") !== -1);
-    setToggleBtn(el.ho3dPxHd2d, ho.pixelLevel3d === "hd2d");
-    setToggleBtn(el.ho3dPxRetro, ho.pixelLevel3d === "retro");
-    setToggleBtn(el.ho3dPxOff, ho.pixelLevel3d === "off");
+    setToggleBtn(el.ho3dMotAction, ho.motions3d.indexOf("action") !== -1);
 
-    // Equip options
+    // Mode 4: universal equipment
+    setToggleBtn(el.hoEqMethod2d, ho.equipMethod === "2d_overlay");
+    setToggleBtn(el.hoEqMethod3d, ho.equipMethod === "3d_socket");
     setToggleBtn(el.hoEqSlotHead, ho.equipSlot === "head");
     setToggleBtn(el.hoEqSlotRarm, ho.equipSlot === "rarm");
     setToggleBtn(el.hoEqSlotLarm, ho.equipSlot === "larm");
     setToggleBtn(el.hoEqSlotCore, ho.equipSlot === "core");
     setToggleBtn(el.hoEqSlotLegs, ho.equipSlot === "legs");
     setToggleBtn(el.hoEqSlotShell, ho.equipSlot === "shell");
-    setToggleBtn(el.hoEqMethod3d, ho.equipMethod === "3d_socket");
-    setToggleBtn(el.hoEqMethod2d, ho.equipMethod === "2d_overlay");
     setToggleBtn(el.hoEqEngThreejs, ho.engineEquip === "threejs");
     setToggleBtn(el.hoEqEngGodot4, ho.engineEquip === "godot4");
+    setToggleBtn(el.hoEqEngUnity, ho.engineEquip === "unity");
+    setToggleBtn(el.hoEqEngPhaser, ho.engineEquip === "phaser");
 
     var result = AH.buildHandoffPrompt(ho, buildProcessorInfoForHandoff(), readProjectContext());
     state.lastHandoffResult = result;
@@ -308,7 +335,7 @@
     if (!el.handoffOutput || !el.handoffOutput.value) return;
     var text = el.handoffOutput.value;
     var onSuccess = function () {
-      setHandoffCopyFeedback("에셋화 지시문을 복사했어요.", "ok");
+      setHandoffCopyFeedback("지시문을 복사했어요.", "ok");
     };
     var onFail = function () {
       try {
@@ -402,7 +429,7 @@
 
     // Preset buttons
     [
-      [el.presetTrellis, "trellis_1024"],
+      [el.presetSquare, "square_1024"],
       [el.presetSprite, "sprite_2d"],
       [el.presetOriginal, "original"]
     ].forEach(function (pair) {
@@ -794,7 +821,7 @@
       renderAll();
     });
     [
-      [el.presetTrellis, "trellis_1024"],
+      [el.presetSquare, "square_1024"],
       [el.presetSprite, "sprite_2d"],
       [el.presetOriginal, "original"]
     ].forEach(function (pair) {
@@ -897,129 +924,104 @@
       renderHandoff();
     }
 
-    [
-      [el.handoffPipe2d, "sprite_2d"],
-      [el.handoffPipe3d, "trellis_3d"],
-      [el.handoffPipeEquip, "equip_6slot"]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        updateHandoff(function (ho) { ho.pipeline = pair[1]; });
+    function bindPairs(pairs, mutator) {
+      pairs.forEach(function (pair) {
+        if (!pair[0]) return;
+        pair[0].addEventListener("click", function () {
+          updateHandoff(function (ho) { mutator(ho, pair[1]); });
+        });
       });
-    });
+    }
 
-    [
+    bindPairs([
+      [el.handoffMode2dSprite, "sprite_2d"],
+      [el.handoffMode2dDir, "multidir_2d"],
+      [el.handoffMode3dChar, "char_3d"],
+      [el.handoffModeEquip, "equip_universal"]
+    ], function (ho, val) { ho.mode = val; });
+
+    // Mode 1: 2D sprite sheet
+    bindPairs([
       [el.ho2dEngThreejs, "threejs"],
       [el.ho2dEngGodot4, "godot4"],
-      [el.ho2dEngPhaser, "phaser"]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        updateHandoff(function (ho) { ho.engine2d = pair[1]; });
-      });
-    });
+      [el.ho2dEngPhaser, "phaser"],
+      [el.ho2dEngCanvas, "canvas"]
+    ], function (ho, val) { ho.engine2d = val; });
 
-    [
+    bindPairs([
       [el.ho2dActIdle, "idle"],
       [el.ho2dActWalk, "walk"],
       [el.ho2dActRun, "run"],
       [el.ho2dActAction, "action"],
       [el.ho2dActHit, "hit"]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        updateHandoff(function (ho) { ho.actions2d = toggleMulti(ho.actions2d, pair[1]); });
-      });
-    });
+    ], function (ho, val) { ho.actions2d = toggleMulti(ho.actions2d, val); });
 
-    [
+    bindPairs([
       [el.ho2dFr4, 4],
       [el.ho2dFr6, 6],
       [el.ho2dFr8, 8]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        updateHandoff(function (ho) { ho.frames2d = pair[1]; });
-      });
-    });
+    ], function (ho, val) { ho.frames2d = val; });
 
-    [
+    // Mode 2: 2D multi-direction sheet
+    bindPairs([
+      [el.hoDir2, "dir2"],
+      [el.hoDir3, "dir3"],
+      [el.hoDir4, "dir4"]
+    ], function (ho, val) { ho.dirSet2d = val; });
+
+    bindPairs([
+      [el.hoDirEngThreejs, "threejs"],
+      [el.hoDirEngGodot4, "godot4"],
+      [el.hoDirEngPhaser, "phaser"],
+      [el.hoDirEngCanvas, "canvas"]
+    ], function (ho, val) { ho.engineDir2d = val; });
+
+    // Mode 3: 3D character assetization
+    bindPairs([
+      [el.ho3dBuildCode, "code_mesh"],
+      [el.ho3dBuildGlb, "glb_ready"]
+    ], function (ho, val) { ho.buildMode3d = val; });
+
+    bindPairs([
       [el.ho3dEngThreejs, "threejs"],
-      [el.ho3dEngGodot4, "godot4"]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        updateHandoff(function (ho) { ho.engine3d = pair[1]; });
-      });
-    });
+      [el.ho3dEngGodot4, "godot4"],
+      [el.ho3dEngUnity, "unity"]
+    ], function (ho, val) { ho.engine3d = val; });
 
-    [
-      [el.ho3dRigMixamo, "mixamo"],
-      [el.ho3dRigAccurig, "accurig"]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        updateHandoff(function (ho) { ho.rigger3d = pair[1]; });
-      });
-    });
+    bindPairs([
+      [el.ho3dStylePixel, "pixel_3d"],
+      [el.ho3dStyleToon, "toon"],
+      [el.ho3dStylePbr, "pbr"]
+    ], function (ho, val) { ho.style3d = val; });
 
-    [
+    bindPairs([
       [el.ho3dMotIdle, "idle"],
       [el.ho3dMotWalk, "walk"],
       [el.ho3dMotRun, "run"],
-      [el.ho3dMotZombie, "zombie_walk"],
-      [el.ho3dMotAttack, "attack_cut"]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        updateHandoff(function (ho) { ho.motions3d = toggleMulti(ho.motions3d, pair[1]); });
-      });
-    });
+      [el.ho3dMotAction, "action"]
+    ], function (ho, val) { ho.motions3d = toggleMulti(ho.motions3d, val); });
 
-    [
-      [el.ho3dPxHd2d, "hd2d"],
-      [el.ho3dPxRetro, "retro"],
-      [el.ho3dPxOff, "off"]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        updateHandoff(function (ho) { ho.pixelLevel3d = pair[1]; });
-      });
-    });
+    // Mode 4: universal equipment
+    bindPairs([
+      [el.hoEqMethod2d, "2d_overlay"],
+      [el.hoEqMethod3d, "3d_socket"]
+    ], function (ho, val) { ho.equipMethod = val; });
 
-    [
+    bindPairs([
       [el.hoEqSlotHead, "head"],
       [el.hoEqSlotRarm, "rarm"],
       [el.hoEqSlotLarm, "larm"],
       [el.hoEqSlotCore, "core"],
       [el.hoEqSlotLegs, "legs"],
       [el.hoEqSlotShell, "shell"]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        updateHandoff(function (ho) { ho.equipSlot = pair[1]; });
-      });
-    });
+    ], function (ho, val) { ho.equipSlot = val; });
 
-    [
-      [el.hoEqMethod3d, "3d_socket"],
-      [el.hoEqMethod2d, "2d_overlay"]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        updateHandoff(function (ho) { ho.equipMethod = pair[1]; });
-      });
-    });
-
-    [
+    bindPairs([
       [el.hoEqEngThreejs, "threejs"],
-      [el.hoEqEngGodot4, "godot4"]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        updateHandoff(function (ho) { ho.engineEquip = pair[1]; });
-      });
-    });
+      [el.hoEqEngGodot4, "godot4"],
+      [el.hoEqEngUnity, "unity"],
+      [el.hoEqEngPhaser, "phaser"]
+    ], function (ho, val) { ho.engineEquip = val; });
 
     if (el.handoffCopyBtn) {
       el.handoffCopyBtn.addEventListener("click", copyHandoffPrompt);
