@@ -1039,7 +1039,7 @@
 
       items.push({
         id: "socket:" + sk,
-        label: "소켓 `" + sk + "`",
+        label: "소켓 " + sk,
         aiText: "(" + sPt.x + ", " + sPt.y + ")px",
         measuredText: sMeasured,
         status: sStatus,

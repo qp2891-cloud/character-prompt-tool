@@ -8,14 +8,10 @@
 
   var AP = CPT.assetProcessor;
   var AH = CPT.assetHandoff || null;
-  var AQ = CPT.assetQuality || null;
 
   var el = {
-    tabPrompt: document.getElementById("tab-prompt"),
-    tabProcessor: document.getElementById("tab-processor"),
-    panelPrompt: document.getElementById("panel-prompt"),
-    panelProcessor: document.getElementById("panel-processor"),
     sendToProcBtn: document.getElementById("send-to-processor-btn"),
+    sendToDiagBtn: document.getElementById("send-to-diag-btn"),
 
     dropZone: document.getElementById("proc-drop-zone"),
     fileInput: document.getElementById("proc-file-input"),
@@ -131,73 +127,14 @@
     hoEqEngThreejs: document.getElementById("ho-eq-eng-threejs"),
     hoEqEngGodot4: document.getElementById("ho-eq-eng-godot4"),
     hoEqEngUnity: document.getElementById("ho-eq-eng-unity"),
-    hoEqEngPhaser: document.getElementById("ho-eq-eng-phaser"),
-
-    // v0.5 quality gate, AI compare, and sheet loop preview
-    qualityPanel: document.getElementById("proc-quality-panel"),
-    qaOverallBadge: document.getElementById("qa-overall-badge"),
-    qaOverlayToggle: document.getElementById("qa-overlay-toggle"),
-    qaTabPixels: document.getElementById("qa-tab-pixels"),
-    qaTabCompare: document.getElementById("qa-tab-compare"),
-    qaTabSheet: document.getElementById("qa-tab-sheet"),
-    qaCompareBadge: document.getElementById("qa-compare-badge"),
-    qaSheetBadge: document.getElementById("qa-sheet-badge"),
-    qaPanePixels: document.getElementById("qa-pane-pixels"),
-    qaPaneCompare: document.getElementById("qa-pane-compare"),
-    qaPaneSheet: document.getElementById("qa-pane-sheet"),
-    qaEmpty: document.getElementById("qa-empty"),
-    qaMeasuredStrip: document.getElementById("qa-measured-strip"),
-    qaCheckList: document.getElementById("qa-check-list"),
-
-    qaAiReqCopyBtn: document.getElementById("qa-ai-req-copy-btn"),
-    qaAiSampleBtn: document.getElementById("qa-ai-sample-btn"),
-    qaAiClearBtn: document.getElementById("qa-ai-clear-btn"),
-    qaAiApplyGridBtn: document.getElementById("qa-ai-apply-grid-btn"),
-    qaAiHelperFb: document.getElementById("qa-ai-helper-fb"),
-    qaAiInput: document.getElementById("qa-ai-input"),
-    qaParseStatus: document.getElementById("qa-parse-status"),
-    qaCompareResult: document.getElementById("qa-compare-result"),
-    qaCompareSummary: document.getElementById("qa-compare-summary"),
-    qaDiffTbody: document.getElementById("qa-diff-tbody"),
-    qaHumanPass: document.getElementById("qa-human-pass"),
-    qaHumanMismatch: document.getElementById("qa-human-mismatch"),
-    qaHumanNote: document.getElementById("qa-human-note"),
-    qaFixBox: document.getElementById("qa-fix-box"),
-    qaCopyFixBtn: document.getElementById("qa-copy-fix-btn"),
-    qaFixFb: document.getElementById("qa-fix-fb"),
-    qaFixOutput: document.getElementById("qa-fix-output"),
-
-    qaCols2: document.getElementById("qa-cols-2"),
-    qaCols4: document.getElementById("qa-cols-4"),
-    qaCols6: document.getElementById("qa-cols-6"),
-    qaCols8: document.getElementById("qa-cols-8"),
-    qaColsAuto: document.getElementById("qa-cols-auto"),
-    qaRows1: document.getElementById("qa-rows-1"),
-    qaRows2: document.getElementById("qa-rows-2"),
-    qaRows3: document.getElementById("qa-rows-3"),
-    qaRows4: document.getElementById("qa-rows-4"),
-    qaRowSelectWrap: document.getElementById("qa-row-select-wrap"),
-    qaRowSelect: document.getElementById("qa-row-select"),
-    qaFps6: document.getElementById("qa-fps-6"),
-    qaFps8: document.getElementById("qa-fps-8"),
-    qaFps10: document.getElementById("qa-fps-10"),
-    qaFps12: document.getElementById("qa-fps-12"),
-    qaAnimCanvas: document.getElementById("qa-anim-canvas"),
-    qaAnimToggle: document.getElementById("qa-anim-toggle"),
-    qaAnimPrev: document.getElementById("qa-anim-prev"),
-    qaAnimFrameLabel: document.getElementById("qa-anim-frame-label"),
-    qaAnimNext: document.getElementById("qa-anim-next"),
-    qaAnimGuides: document.getElementById("qa-anim-guides"),
-    qaAnimOnion: document.getElementById("qa-anim-onion"),
-    qaSheetMetrics: document.getElementById("qa-sheet-metrics")
+    hoEqEngPhaser: document.getElementById("ho-eq-eng-phaser")
   };
 
-  if (!el.tabPrompt || !el.tabProcessor || !el.previewCanvas) {
+  if (!el.previewCanvas || !el.dropZone || !el.fileInput) {
     return;
   }
 
   var state = {
-    activeTab: "prompt",
     sourceCanvas: null,
     sourceName: "",
     sourceWidth: 0,
@@ -222,28 +159,8 @@
     lastResult: null,
     lastPreviewRect: { dx: 0, dy: 0, drawW: 0, drawH: 0 },
     handoff: AH ? AH.getDefaultHandoffOptions() : null,
-    lastHandoffResult: null,
-    qaSubtab: "pixels", // "pixels" | "compare" | "sheet"
-    qaOverlayEnabled: true,
-    aiRawText: "",
-    aiParsed: null,
-    aiComparison: null,
-    humanVerdict: null, // null | "pass" | "mismatch"
-    humanNote: "",
-    qualityReport: null,
-    sheetCols: 6,
-    sheetRows: 1,
-    sheetRowIndex: 0,
-    sheetFps: 8,
-    sheetPlaying: true,
-    sheetFrameIndex: 0,
-    sheetShowGuides: true,
-    sheetOnionSkin: false,
-    sheetReport: null
+    lastHandoffResult: null
   };
-
-  var animRafId = null;
-  var animLastTick = 0;
 
   var loadSeq = 0;
 
@@ -270,58 +187,8 @@
     setFeedbackEl(el.downloadFeedback, text, kind);
   }
 
-  function copyTextWithFallback(text, feedbackNode, okMsg, fallbackSelectEl) {
-    var onSuccess = function () {
-      setFeedbackEl(feedbackNode, okMsg, "ok");
-    };
-    var onFail = function () {
-      if (fallbackSelectEl) {
-        try {
-          fallbackSelectEl.focus();
-          fallbackSelectEl.select();
-          if (typeof fallbackSelectEl.setSelectionRange === "function") {
-            fallbackSelectEl.setSelectionRange(0, fallbackSelectEl.value.length);
-          }
-        } catch (_e) {
-          // Ignore selection errors
-        }
-      }
-      setFeedbackEl(feedbackNode, "자동 복사가 막혔어요. 선택된 원문을 Ctrl+C로 복사해 주세요.", "warn");
-    };
-
-    var tryExec = function () {
-      var activeHooks = window.__CPT_TEST_HOOKS__;
-      if (activeHooks && activeHooks.forceClipboardDeny) return false;
-      try {
-        if (!fallbackSelectEl) return false;
-        fallbackSelectEl.focus();
-        fallbackSelectEl.select();
-        return typeof document.execCommand === "function" && document.execCommand("copy");
-      } catch (_err) {
-        return false;
-      }
-    };
-
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      navigator.clipboard.writeText(text).then(onSuccess, function () {
-        if (tryExec()) onSuccess();
-        else onFail();
-      });
-    } else if (tryExec()) {
-      onSuccess();
-    } else {
-      onFail();
-    }
-  }
-
-  function getActiveBgColorRgb() {
-    if (state.customBgImage && state.customBgAvgRgb) return state.customBgAvgRgb;
-    if (state.bgMode === "checker" || !AQ) return null;
-    var preset = AP.PRESET_BACKGROUNDS && AP.PRESET_BACKGROUNDS[state.bgMode];
-    return preset && preset.color ? AQ.parseHexColor(preset.color) : null;
-  }
-
   function sampleCustomBgAvgRgb(img) {
+    var AQ = CPT.assetQuality;
     if (!AQ || !img) return null;
     try {
       var c = document.createElement("canvas");
@@ -334,417 +201,6 @@
     } catch (_err) {
       return null;
     }
-  }
-
-  function clearNode(node) {
-    if (!node) return;
-    while (node.firstChild) node.removeChild(node.firstChild);
-  }
-
-  function statusLabelKr(st) {
-    if (st === "pass") return "적합";
-    if (st === "warn") return "주의";
-    if (st === "fail") return "보정 필요";
-    if (st === "match") return "일치";
-    if (st === "close") return "미세 차이";
-    if (st === "mismatch") return "불일치";
-    return "미확인";
-  }
-
-  function renderCheckList(ulEl, checks) {
-    if (!ulEl) return;
-    clearNode(ulEl);
-    (checks || []).forEach(function (ch) {
-      var li = document.createElement("li");
-      li.className = "qa-check-item";
-
-      var top = document.createElement("div");
-      top.className = "qa-check-top";
-
-      var title = document.createElement("span");
-      title.className = "qa-check-title";
-      title.textContent = ch.title;
-      top.appendChild(title);
-
-      var right = document.createElement("div");
-      right.style.display = "inline-flex";
-      right.style.alignItems = "center";
-      right.style.gap = "6px";
-
-      var metric = document.createElement("span");
-      metric.className = "qa-check-metric";
-      metric.textContent = ch.metric;
-      right.appendChild(metric);
-
-      var pill = document.createElement("span");
-      pill.className = "qa-status-pill is-" + ch.status;
-      pill.textContent = statusLabelKr(ch.status);
-      right.appendChild(pill);
-
-      top.appendChild(right);
-      li.appendChild(top);
-
-      var detail = document.createElement("p");
-      detail.className = "qa-check-detail";
-      detail.textContent = ch.detail;
-      li.appendChild(detail);
-
-      ulEl.appendChild(li);
-    });
-  }
-
-  function stopAnimLoop() {
-    if (animRafId !== null && typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(animRafId);
-      animRafId = null;
-    }
-  }
-
-  function drawSheetAnimFrame() {
-    var canvas = el.qaAnimCanvas;
-    if (!canvas) return;
-    var ctx = canvas.getContext("2d");
-    var pw = canvas.width;
-    var ph = canvas.height;
-    ctx.clearRect(0, 0, pw, ph);
-
-    // Checkerboard background
-    var tile = 12;
-    ctx.fillStyle = "#e4e8e6";
-    ctx.fillRect(0, 0, pw, ph);
-    ctx.fillStyle = "#cfd6d2";
-    for (var y = 0; y < ph; y += tile) {
-      for (var x = 0; x < pw; x += tile) {
-        if (((x / tile) + (y / tile)) % 2 === 0) ctx.fillRect(x, y, tile, tile);
-      }
-    }
-
-    var sheetSrc = state.lastResult && state.lastResult.bgRemovedCanvas ? state.lastResult.bgRemovedCanvas : state.sourceCanvas;
-    var report = state.sheetReport;
-    if (!sheetSrc || !report || report.cellW <= 0 || report.cellH <= 0) {
-      if (el.qaAnimFrameLabel) el.qaAnimFrameLabel.textContent = "0 / 0";
-      return;
-    }
-
-    var cols = report.cols;
-    var idx = ((state.sheetFrameIndex % cols) + cols) % cols;
-    var prevIdx = (idx - 1 + cols) % cols;
-    var cw = report.cellW;
-    var ch = report.cellH;
-    var sy = report.rowIndex * ch;
-
-    var pad = 16;
-    var scale = Math.min((pw - pad * 2) / cw, (ph - pad * 2) / ch);
-    var dw = Math.max(1, Math.round(cw * scale));
-    var dh = Math.max(1, Math.round(ch * scale));
-    var dx = Math.round((pw - dw) / 2);
-    var dy = Math.round((ph - dh) / 2);
-
-    ctx.imageSmoothingEnabled = dw > cw || dh > ch ? false : true;
-    if (state.sheetOnionSkin && cols >= 2) {
-      ctx.save();
-      ctx.globalAlpha = 0.28;
-      ctx.drawImage(sheetSrc, prevIdx * cw, sy, cw, ch, dx, dy, dw, dh);
-      ctx.restore();
-    }
-    ctx.drawImage(sheetSrc, idx * cw, sy, cw, ch, dx, dy, dw, dh);
-
-    if (state.sheetShowGuides) {
-      ctx.save();
-      // Center X vertical line
-      ctx.strokeStyle = "rgba(22, 58, 53, 0.55)";
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(pw / 2, 6);
-      ctx.lineTo(pw / 2, ph - 6);
-      ctx.stroke();
-
-      // Foot baseline from frame 0 (or first non-empty frame)
-      var refFoot = ch;
-      for (var fi = 0; fi < report.frames.length; fi++) {
-        if (!report.frames[fi].empty) {
-          refFoot = report.frames[fi].footY;
-          break;
-        }
-      }
-      var footLineY = dy + (refFoot / ch) * dh;
-      ctx.strokeStyle = "rgba(225, 29, 72, 0.7)";
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([5, 3]);
-      ctx.beginPath();
-      ctx.moveTo(8, footLineY);
-      ctx.lineTo(pw - 8, footLineY);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (el.qaAnimFrameLabel) {
-      el.qaAnimFrameLabel.textContent = (idx + 1) + " / " + cols;
-    }
-  }
-
-  function startAnimLoopIfNeeded() {
-    stopAnimLoop();
-    var shouldPlay =
-      state.activeTab === "processor" &&
-      state.qaSubtab === "sheet" &&
-      state.sheetPlaying &&
-      Boolean(state.sourceCanvas) &&
-      Boolean(state.sheetReport) &&
-      typeof requestAnimationFrame === "function";
-
-    if (!shouldPlay) return;
-    animLastTick = performance.now();
-    var tick = function (now) {
-      if (state.activeTab !== "processor" || state.qaSubtab !== "sheet" || !state.sheetPlaying || !state.sourceCanvas) {
-        animRafId = null;
-        return;
-      }
-      var interval = 1000 / Math.max(1, state.sheetFps || 8);
-      if (now - animLastTick >= interval) {
-        animLastTick = now;
-        var cols = state.sheetReport ? state.sheetReport.cols : state.sheetCols;
-        state.sheetFrameIndex = (state.sheetFrameIndex + 1) % Math.max(1, cols);
-        drawSheetAnimFrame();
-      }
-      animRafId = requestAnimationFrame(tick);
-    };
-    animRafId = requestAnimationFrame(tick);
-  }
-
-  function syncSheetRowSelect() {
-    if (!el.qaRowSelect || !el.qaRowSelectWrap) return;
-    el.qaRowSelectWrap.hidden = state.sheetRows <= 1;
-    if (state.sheetRowIndex >= state.sheetRows) state.sheetRowIndex = 0;
-    clearNode(el.qaRowSelect);
-    for (var i = 0; i < state.sheetRows; i++) {
-      var opt = document.createElement("option");
-      opt.value = String(i);
-      opt.textContent = (i + 1) + "행";
-      if (i === state.sheetRowIndex) opt.selected = true;
-      el.qaRowSelect.appendChild(opt);
-    }
-  }
-
-  function updateQualitySubtabsUI() {
-    var tabs = [
-      [el.qaTabPixels, el.qaPanePixels, "pixels"],
-      [el.qaTabCompare, el.qaPaneCompare, "compare"],
-      [el.qaTabSheet, el.qaPaneSheet, "sheet"]
-    ];
-    tabs.forEach(function (entry) {
-      var active = state.qaSubtab === entry[2];
-      if (entry[0]) {
-        entry[0].classList.toggle("is-active", active);
-        entry[0].setAttribute("aria-selected", String(active));
-      }
-      if (entry[1]) entry[1].hidden = !active;
-    });
-
-    [
-      [el.qaCols2, 2],
-      [el.qaCols4, 4],
-      [el.qaCols6, 6],
-      [el.qaCols8, 8]
-    ].forEach(function (p) { setToggleBtn(p[0], state.sheetCols === p[1]); });
-    [
-      [el.qaRows1, 1],
-      [el.qaRows2, 2],
-      [el.qaRows3, 3],
-      [el.qaRows4, 4]
-    ].forEach(function (p) { setToggleBtn(p[0], state.sheetRows === p[1]); });
-    [
-      [el.qaFps6, 6],
-      [el.qaFps8, 8],
-      [el.qaFps10, 10],
-      [el.qaFps12, 12]
-    ].forEach(function (p) { setToggleBtn(p[0], state.sheetFps === p[1]); });
-
-    if (el.qaAnimToggle) {
-      el.qaAnimToggle.textContent = state.sheetPlaying ? "일시정지" : "재생";
-    }
-    syncSheetRowSelect();
-  }
-
-  function updateQualityAndComparison() {
-    if (!AQ) return;
-    updateQualitySubtabsUI();
-
-    var exportCanvas = getExportCanvas();
-    var sheetSrc = state.lastResult && state.lastResult.bgRemovedCanvas ? state.lastResult.bgRemovedCanvas : state.sourceCanvas;
-
-    if (!exportCanvas || !state.sourceCanvas) {
-      state.qualityReport = null;
-      state.aiParsed = null;
-      state.aiComparison = null;
-      state.sheetReport = null;
-      if (el.qaOverallBadge) {
-        el.qaOverallBadge.className = "qa-badge is-info";
-        el.qaOverallBadge.textContent = "그림 대기 중";
-      }
-      if (el.qaEmpty) el.qaEmpty.hidden = false;
-      if (el.qaMeasuredStrip) el.qaMeasuredStrip.hidden = true;
-      if (el.qaCheckList) el.qaCheckList.hidden = true;
-      if (el.qaSheetBadge) el.qaSheetBadge.hidden = true;
-      if (el.qaCompareBadge) el.qaCompareBadge.hidden = true;
-      if (el.qaCompareResult) el.qaCompareResult.hidden = true;
-      stopAnimLoop();
-      drawSheetAnimFrame();
-      return;
-    }
-
-    // 1. Pixel quality gate on exact exported PNG canvas
-    var ectx = exportCanvas.getContext("2d", { willReadFrequently: true });
-    var exportData = ectx.getImageData(0, 0, exportCanvas.width, exportCanvas.height).data;
-    var qReport = AQ.analyzeProcessedAsset(exportData, exportCanvas.width, exportCanvas.height, {
-      preset: state.preset,
-      align: state.align,
-      trimEnabled: state.trimEnabled,
-      bgMode: state.bgMode,
-      bgColorRgb: getActiveBgColorRgb()
-    });
-    state.qualityReport = qReport;
-
-    if (el.qaOverallBadge) {
-      el.qaOverallBadge.className = "qa-badge is-" + qReport.overall.status;
-      el.qaOverallBadge.textContent = qReport.overall.label;
-    }
-    if (el.qaEmpty) el.qaEmpty.hidden = true;
-    if (el.qaMeasuredStrip) {
-      el.qaMeasuredStrip.hidden = false;
-      clearNode(el.qaMeasuredStrip);
-      var m = qReport.measured;
-      var pills = [
-        "실측 크기: " + m.width + "×" + m.height + "px",
-        m.bbox.empty ? "영역: 없음" : "영역: " + m.bbox.minX + "," + m.bbox.minY + " (" + m.bbox.w + "×" + m.bbox.h + ")",
-        "발바닥 Y: " + m.footY + "px",
-        "중심 X: " + m.centerX + "px"
-      ];
-      pills.forEach(function (t) {
-        var sp = document.createElement("span");
-        sp.className = "handoff-ctx-pill";
-        sp.textContent = t;
-        el.qaMeasuredStrip.appendChild(sp);
-      });
-    }
-    if (el.qaCheckList) {
-      el.qaCheckList.hidden = false;
-      renderCheckList(el.qaCheckList, qReport.checks);
-    }
-
-    // 2. Sheet detection & analysis on bg-removed source canvas
-    var hint = AQ.suggestSheetGrid(sheetSrc.width, sheetSrc.height);
-    if (el.qaSheetBadge) {
-      el.qaSheetBadge.hidden = !hint.likelySheet;
-    }
-    var sctx = sheetSrc.getContext("2d", { willReadFrequently: true });
-    var sData = sctx.getImageData(0, 0, sheetSrc.width, sheetSrc.height).data;
-    state.sheetReport = AQ.analyzeSpriteSheet(sData, sheetSrc.width, sheetSrc.height, {
-      cols: state.sheetCols,
-      rows: state.sheetRows,
-      rowIndex: state.sheetRowIndex
-    });
-    if (el.qaSheetMetrics) {
-      renderCheckList(el.qaSheetMetrics, state.sheetReport.checks);
-    }
-
-    // 3. Parse pasted AI metrics & compare against real pixels
-    var parsedAi = AQ.parseAiMetricsText(state.aiRawText, exportCanvas.width, exportCanvas.height);
-    state.aiParsed = parsedAi;
-
-    if (el.qaAiApplyGridBtn) {
-      el.qaAiApplyGridBtn.hidden = !(parsedAi.ok && parsedAi.metrics.cols && parsedAi.metrics.cols >= 2);
-    }
-
-    if (!state.aiRawText.trim()) {
-      if (el.qaParseStatus) el.qaParseStatus.hidden = true;
-      if (el.qaCompareResult) el.qaCompareResult.hidden = true;
-      if (el.qaCompareBadge) el.qaCompareBadge.hidden = true;
-      state.aiComparison = null;
-    } else {
-      if (el.qaParseStatus) {
-        el.qaParseStatus.hidden = false;
-        el.qaParseStatus.textContent = parsedAi.parseNote;
-        el.qaParseStatus.className = "inline-notice " + (parsedAi.ok ? "is-ok" : "is-warn");
-      }
-      if (parsedAi.ok) {
-        var cmp = AQ.compareAiMetricsWithAsset(
-          parsedAi,
-          qReport,
-          exportData,
-          exportCanvas.width,
-          exportCanvas.height,
-          state.sheetReport
-        );
-        state.aiComparison = cmp;
-        if (el.qaCompareResult) el.qaCompareResult.hidden = false;
-        if (el.qaCompareSummary) {
-          el.qaCompareSummary.className = "qa-badge is-" + (cmp.summary.status === "match" ? "pass" : cmp.summary.status === "close" ? "warn" : cmp.summary.status === "mismatch" ? "fail" : "info");
-          el.qaCompareSummary.textContent = cmp.summary.label;
-        }
-        if (el.qaCompareBadge) {
-          el.qaCompareBadge.hidden = false;
-          el.qaCompareBadge.textContent = cmp.summary.mismatchCount > 0
-            ? "불일치 " + cmp.summary.mismatchCount
-            : cmp.summary.closeCount > 0
-              ? "차이 " + cmp.summary.closeCount
-              : "일치";
-        }
-        if (el.qaDiffTbody) {
-          clearNode(el.qaDiffTbody);
-          cmp.items.forEach(function (it) {
-            var tr = document.createElement("tr");
-
-            var tdLabel = document.createElement("td");
-            tdLabel.textContent = it.label;
-            tr.appendChild(tdLabel);
-
-            var tdAi = document.createElement("td");
-            tdAi.textContent = it.aiText;
-            tr.appendChild(tdAi);
-
-            var tdReal = document.createElement("td");
-            tdReal.textContent = it.measuredText;
-            tr.appendChild(tdReal);
-
-            var tdJudge = document.createElement("td");
-            var pill = document.createElement("span");
-            pill.className = "qa-status-pill is-" + it.status;
-            pill.textContent = statusLabelKr(it.status);
-            tdJudge.appendChild(pill);
-            var delta = document.createElement("span");
-            delta.className = "qa-diff-delta";
-            delta.textContent = it.deltaText;
-            tdJudge.appendChild(delta);
-            tr.appendChild(tdJudge);
-
-            el.qaDiffTbody.appendChild(tr);
-          });
-        }
-
-        // Human verdict & discrepancy fix prompt
-        setToggleBtn(el.qaHumanPass, state.humanVerdict === "pass");
-        setToggleBtn(el.qaHumanMismatch, state.humanVerdict === "mismatch");
-        var showFix = cmp.summary.mismatchCount > 0 || cmp.summary.closeCount > 0 || state.humanVerdict === "mismatch";
-        if (el.qaFixBox) el.qaFixBox.hidden = !showFix;
-        if (showFix && el.qaFixOutput) {
-          el.qaFixOutput.value = AQ.buildDiscrepancyFixPrompt(
-            cmp,
-            state.humanVerdict,
-            state.humanNote,
-            AP.buildOutputFilename(state)
-          );
-        }
-      } else {
-        state.aiComparison = null;
-        if (el.qaCompareResult) el.qaCompareResult.hidden = true;
-        if (el.qaCompareBadge) el.qaCompareBadge.hidden = true;
-      }
-    }
-
-    drawSheetAnimFrame();
-    startAnimLoopIfNeeded();
   }
 
   function setHandoffCopyFeedback(text, kind) {
@@ -948,22 +404,8 @@
   }
 
   function switchTab(nextTab) {
-    var isProc = nextTab === "processor";
-    state.activeTab = isProc ? "processor" : "prompt";
-
-    el.tabPrompt.classList.toggle("is-active", !isProc);
-    el.tabPrompt.setAttribute("aria-selected", String(!isProc));
-    el.tabProcessor.classList.toggle("is-active", isProc);
-    el.tabProcessor.setAttribute("aria-selected", String(isProc));
-
-    el.panelPrompt.hidden = isProc;
-    el.panelProcessor.hidden = !isProc;
-
-    syncPullPromptButton();
-    if (!isProc) {
-      stopAnimLoop();
-    } else {
-      renderAll();
+    if (CPT.tabs && typeof CPT.tabs.switchTab === "function") {
+      CPT.tabs.switchTab(nextTab);
     }
   }
 
@@ -1064,6 +506,12 @@
     if (el.downloadBtn) {
       el.downloadBtn.disabled = !state.sourceCanvas;
     }
+    if (el.sendToDiagBtn) {
+      el.sendToDiagBtn.disabled = !state.sourceCanvas;
+    }
+    if (CPT.diagnostics && typeof CPT.diagnostics.syncPullProcessorButton === "function") {
+      CPT.diagnostics.syncPullProcessorButton();
+    }
     renderHandoff();
   }
 
@@ -1113,33 +561,12 @@
       ? processed.pixelatedCanvas
       : processed.cleanCanvas;
 
-    updateQualityAndComparison();
-
-    var showOverlay =
-      state.qaOverlayEnabled &&
-      ((state.aiParsed && state.aiParsed.ok) || state.qaSubtab === "compare") &&
-      state.qualityReport &&
-      state.qualityReport.measured;
-
-    var overlayData = showOverlay
-      ? {
-          showMeasured: true,
-          measuredBbox: state.qualityReport.measured.bbox,
-          measuredFootY: state.qualityReport.measured.footY,
-          measuredCenterX: state.qualityReport.measured.centerX,
-          aiMetrics: state.aiParsed && state.aiParsed.ok ? state.aiParsed.metrics : null,
-          assetW: previewAsset.width,
-          assetH: previewAsset.height
-        }
-      : null;
-
     state.lastPreviewRect = AP.renderPreviewStage(el.previewCanvas, previewAsset, {
       bgMode: state.bgMode,
       customBgImage: state.customBgImage,
       scalePercent: state.scalePercent,
       pixelated: state.pixelateEnabled,
-      showBounds: state.bgMode === "checker" && !state.customBgImage && !overlayData,
-      overlayData: overlayData
+      showBounds: state.bgMode === "checker" && !state.customBgImage
     });
 
     if (el.outputMeta) {
@@ -1308,10 +735,23 @@
     });
   }
 
-  function bindEvents() {
-    el.tabPrompt.addEventListener("click", function () { switchTab("prompt"); });
-    el.tabProcessor.addEventListener("click", function () { switchTab("processor"); });
+  function getProcessedPayload() {
+    var exportCanvas = getExportCanvas();
+    if (!exportCanvas) return null;
+    return {
+      exportCanvas: exportCanvas,
+      bgRemovedCanvas: state.lastResult && state.lastResult.bgRemovedCanvas ? state.lastResult.bgRemovedCanvas : state.sourceCanvas,
+      filename: AP.buildOutputFilename(state),
+      preset: state.preset,
+      align: state.align,
+      trimEnabled: state.trimEnabled,
+      bgMode: state.bgMode,
+      customBgImage: state.customBgImage,
+      customBgAvgRgb: state.customBgAvgRgb
+    };
+  }
 
+  function bindEvents() {
     if (el.sendToProcBtn) {
       el.sendToProcBtn.addEventListener("click", function () {
         var active = pickActivePromptAsset();
@@ -1319,6 +759,15 @@
         loadFromDataUrl(active.previewUrl, active.displayName).then(function () {
           switchTab("processor");
         });
+      });
+    }
+
+    if (el.sendToDiagBtn) {
+      el.sendToDiagBtn.addEventListener("click", function () {
+        var payload = getProcessedPayload();
+        if (!payload || !CPT.diagnostics || typeof CPT.diagnostics.loadFromProcessor !== "function") return;
+        CPT.diagnostics.loadFromProcessor(payload);
+        switchTab("diagnostics");
       });
     }
 
@@ -1499,202 +948,7 @@
 
     el.downloadBtn.addEventListener("click", downloadPng);
     bindCanvasEyedropper();
-    bindQualityEvents();
     bindHandoffEvents();
-  }
-
-  function bindQualityEvents() {
-    if (!AQ) return;
-
-    function switchQaTab(next) {
-      state.qaSubtab = next;
-      updateQualitySubtabsUI();
-      renderAll();
-    }
-
-    if (el.qaTabPixels) el.qaTabPixels.addEventListener("click", function () { switchQaTab("pixels"); });
-    if (el.qaTabCompare) el.qaTabCompare.addEventListener("click", function () { switchQaTab("compare"); });
-    if (el.qaTabSheet) el.qaTabSheet.addEventListener("click", function () { switchQaTab("sheet"); });
-
-    if (el.qaOverlayToggle) {
-      el.qaOverlayToggle.addEventListener("change", function () {
-        state.qaOverlayEnabled = Boolean(el.qaOverlayToggle.checked);
-        renderAll();
-      });
-    }
-
-    if (el.qaAiReqCopyBtn) {
-      el.qaAiReqCopyBtn.addEventListener("click", function () {
-        copyTextWithFallback(AQ.AI_METRICS_REQUEST_PROMPT, el.qaAiHelperFb, "수치 요청 양식을 복사했어요.", el.qaAiInput);
-      });
-    }
-    if (el.qaAiSampleBtn) {
-      el.qaAiSampleBtn.addEventListener("click", function () {
-        var sample = AQ.buildSampleAiMetricsJson(
-          state.qualityReport ? state.qualityReport.measured : null,
-          { cols: state.sheetCols }
-        );
-        state.aiRawText = sample;
-        if (el.qaAiInput) el.qaAiInput.value = sample;
-        setFeedbackEl(el.qaAiHelperFb, "실측 기준 예시 수치를 넣었어요. AI 값으로 바꿔 대조해 보세요.", "ok");
-        renderAll();
-      });
-    }
-    if (el.qaAiClearBtn) {
-      el.qaAiClearBtn.addEventListener("click", function () {
-        state.aiRawText = "";
-        state.humanVerdict = null;
-        state.humanNote = "";
-        if (el.qaAiInput) el.qaAiInput.value = "";
-        if (el.qaHumanNote) el.qaHumanNote.value = "";
-        setFeedbackEl(el.qaAiHelperFb, "", "");
-        setFeedbackEl(el.qaFixFb, "", "");
-        renderAll();
-      });
-    }
-    if (el.qaAiApplyGridBtn) {
-      el.qaAiApplyGridBtn.addEventListener("click", function () {
-        if (state.aiParsed && state.aiParsed.ok && state.aiParsed.metrics.cols) {
-          state.sheetCols = Math.max(2, Math.min(16, state.aiParsed.metrics.cols));
-          if (state.aiParsed.metrics.rows) state.sheetRows = Math.max(1, Math.min(8, state.aiParsed.metrics.rows));
-          if (state.aiParsed.metrics.fps) state.sheetFps = Math.max(1, Math.min(24, state.aiParsed.metrics.fps));
-          state.sheetFrameIndex = 0;
-          state.qaSubtab = "sheet";
-          renderAll();
-        }
-      });
-    }
-    if (el.qaAiInput) {
-      el.qaAiInput.addEventListener("input", function () {
-        state.aiRawText = el.qaAiInput.value;
-        setFeedbackEl(el.qaAiHelperFb, "", "");
-        setFeedbackEl(el.qaFixFb, "", "");
-        renderAll();
-      });
-    }
-    if (el.qaHumanPass) {
-      el.qaHumanPass.addEventListener("click", function () {
-        state.humanVerdict = state.humanVerdict === "pass" ? null : "pass";
-        renderAll();
-      });
-    }
-    if (el.qaHumanMismatch) {
-      el.qaHumanMismatch.addEventListener("click", function () {
-        state.humanVerdict = state.humanVerdict === "mismatch" ? null : "mismatch";
-        renderAll();
-      });
-    }
-    if (el.qaHumanNote) {
-      el.qaHumanNote.addEventListener("input", function () {
-        state.humanNote = el.qaHumanNote.value;
-        updateQualityAndComparison();
-      });
-    }
-    if (el.qaCopyFixBtn) {
-      el.qaCopyFixBtn.addEventListener("click", function () {
-        if (!el.qaFixOutput || !el.qaFixOutput.value) return;
-        copyTextWithFallback(el.qaFixOutput.value, el.qaFixFb, "수정 지시문을 복사했어요.", el.qaFixOutput);
-      });
-    }
-
-    // Sheet loop controls
-    [
-      [el.qaCols2, 2],
-      [el.qaCols4, 4],
-      [el.qaCols6, 6],
-      [el.qaCols8, 8]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        state.sheetCols = pair[1];
-        state.sheetFrameIndex = 0;
-        updateQualityAndComparison();
-      });
-    });
-    if (el.qaColsAuto) {
-      el.qaColsAuto.addEventListener("click", function () {
-        var sheetSrc = state.lastResult && state.lastResult.bgRemovedCanvas ? state.lastResult.bgRemovedCanvas : state.sourceCanvas;
-        if (!sheetSrc) return;
-        var est = AQ.suggestSheetGrid(sheetSrc.width, sheetSrc.height);
-        state.sheetCols = est.cols;
-        state.sheetRows = est.rows;
-        state.sheetRowIndex = 0;
-        state.sheetFrameIndex = 0;
-        updateQualityAndComparison();
-      });
-    }
-    [
-      [el.qaRows1, 1],
-      [el.qaRows2, 2],
-      [el.qaRows3, 3],
-      [el.qaRows4, 4]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        state.sheetRows = pair[1];
-        state.sheetRowIndex = 0;
-        updateQualityAndComparison();
-      });
-    });
-    if (el.qaRowSelect) {
-      el.qaRowSelect.addEventListener("change", function () {
-        state.sheetRowIndex = Number(el.qaRowSelect.value) || 0;
-        state.sheetFrameIndex = 0;
-        updateQualityAndComparison();
-      });
-    }
-    [
-      [el.qaFps6, 6],
-      [el.qaFps8, 8],
-      [el.qaFps10, 10],
-      [el.qaFps12, 12]
-    ].forEach(function (pair) {
-      if (!pair[0]) return;
-      pair[0].addEventListener("click", function () {
-        state.sheetFps = pair[1];
-        updateQualitySubtabsUI();
-        startAnimLoopIfNeeded();
-      });
-    });
-    if (el.qaAnimToggle) {
-      el.qaAnimToggle.addEventListener("click", function () {
-        state.sheetPlaying = !state.sheetPlaying;
-        updateQualitySubtabsUI();
-        startAnimLoopIfNeeded();
-      });
-    }
-    if (el.qaAnimPrev) {
-      el.qaAnimPrev.addEventListener("click", function () {
-        state.sheetPlaying = false;
-        var cols = state.sheetReport ? state.sheetReport.cols : state.sheetCols;
-        state.sheetFrameIndex = (state.sheetFrameIndex - 1 + Math.max(1, cols)) % Math.max(1, cols);
-        updateQualitySubtabsUI();
-        stopAnimLoop();
-        drawSheetAnimFrame();
-      });
-    }
-    if (el.qaAnimNext) {
-      el.qaAnimNext.addEventListener("click", function () {
-        state.sheetPlaying = false;
-        var cols = state.sheetReport ? state.sheetReport.cols : state.sheetCols;
-        state.sheetFrameIndex = (state.sheetFrameIndex + 1) % Math.max(1, cols);
-        updateQualitySubtabsUI();
-        stopAnimLoop();
-        drawSheetAnimFrame();
-      });
-    }
-    if (el.qaAnimGuides) {
-      el.qaAnimGuides.addEventListener("change", function () {
-        state.sheetShowGuides = Boolean(el.qaAnimGuides.checked);
-        drawSheetAnimFrame();
-      });
-    }
-    if (el.qaAnimOnion) {
-      el.qaAnimOnion.addEventListener("change", function () {
-        state.sheetOnionSkin = Boolean(el.qaAnimOnion.checked);
-        drawSheetAnimFrame();
-      });
-    }
   }
 
   function bindHandoffEvents() {
@@ -1812,11 +1066,16 @@
 
   window.CPT.processor = {
     switchTab: switchTab,
-    isActiveTab: function () { return state.activeTab === "processor"; },
+    isActiveTab: function () {
+      return CPT.tabs && typeof CPT.tabs.getActiveTab === "function"
+        ? CPT.tabs.getActiveTab() === "processor"
+        : false;
+    },
     loadFile: loadFile,
     loadFromDataUrl: loadFromDataUrl,
     syncPullPromptButton: syncPullPromptButton,
     syncHandoff: renderHandoff,
+    getProcessedPayload: getProcessedPayload,
     getHandoffState: function () {
       if (!state.handoff) return null;
       return Object.assign({}, state.handoff, {
@@ -1827,25 +1086,10 @@
     getHandoffPrompt: function () {
       return state.lastHandoffResult ? state.lastHandoffResult.promptText : "";
     },
-    getQualityReport: function () { return state.qualityReport; },
-    getAiComparison: function () { return state.aiComparison; },
-    getSheetReport: function () { return state.sheetReport; },
-    getSheetState: function () {
-      return {
-        cols: state.sheetCols,
-        rows: state.sheetRows,
-        rowIndex: state.sheetRowIndex,
-        fps: state.sheetFps,
-        playing: state.sheetPlaying,
-        frameIndex: state.sheetFrameIndex,
-        guides: state.sheetShowGuides,
-        onionSkin: state.sheetOnionSkin
-      };
-    },
     exportPngBlob: exportPngBlob,
     getState: function () {
       return {
-        activeTab: state.activeTab,
+        activeTab: CPT.tabs && typeof CPT.tabs.getActiveTab === "function" ? CPT.tabs.getActiveTab() : "prompt",
         hasSource: Boolean(state.sourceCanvas),
         sourceWidth: state.sourceWidth,
         sourceHeight: state.sourceHeight,

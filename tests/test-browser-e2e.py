@@ -38,6 +38,68 @@ def make_png_bytes(width: int, height: int, pixel_fn) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
+def make_glb_bytes() -> bytes:
+    """Create a valid grounded 1.8m glTF 2.0 binary (.glb) with joints & Idle/Walk animations."""
+    hw, hd, y0, y1 = 0.3, 0.2, 0.0, 1.8
+    positions = struct.pack(
+        "<24f",
+        -hw, y0, -hd,  hw, y0, -hd,  hw, y1, -hd, -hw, y1, -hd,
+        -hw, y0,  hd,  hw, y0,  hd,  hw, y1,  hd, -hw, y1,  hd,
+    )
+    indices = struct.pack(
+        "<36H",
+        0, 2, 1, 0, 3, 2,
+        4, 5, 6, 4, 6, 7,
+        0, 1, 5, 0, 5, 4,
+        2, 3, 7, 2, 7, 6,
+        0, 4, 7, 0, 7, 3,
+        1, 2, 6, 1, 6, 5,
+    )
+    times = struct.pack("<2f", 0.0, 1.2)
+    raw_bin = positions + indices + times
+    bin_pad = (4 - (len(raw_bin) % 4)) % 4
+    bin_chunk = raw_bin + (b"\x00" * bin_pad)
+
+    gltf = {
+        "asset": {"version": "2.0"},
+        "buffers": [{"byteLength": len(raw_bin)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(positions), "target": 34962},
+            {"buffer": 0, "byteOffset": len(positions), "byteLength": len(indices), "target": 34963},
+            {"buffer": 0, "byteOffset": len(positions) + len(indices), "byteLength": len(times)},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3", "min": [-hw, y0, -hd], "max": [hw, y1, hd]},
+            {"bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR"},
+            {"bufferView": 2, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0.0], "max": [1.2]},
+        ],
+        "materials": [{"name": "Mat0"}],
+        "meshes": [{"name": "HeroBody", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
+        "nodes": [
+            {"name": "HeroNode", "mesh": 0},
+            {"name": "Root"},
+            {"name": "Head"},
+            {"name": "RightHand"},
+        ],
+        "skins": [{"name": "Rig", "joints": [1, 2, 3]}],
+        "animations": [
+            {"name": "Idle", "samplers": [{"input": 2, "output": 0, "interpolation": "LINEAR"}], "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]},
+            {"name": "Walk", "samplers": [{"input": 2, "output": 0, "interpolation": "LINEAR"}], "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]},
+        ],
+        "scenes": [{"nodes": [0]}],
+        "scene": 0,
+    }
+    raw_json = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    json_pad = (4 - (len(raw_json) % 4)) % 4
+    json_chunk = raw_json + (b" " * json_pad)
+
+    total_len = 12 + 8 + len(json_chunk) + 8 + len(bin_chunk)
+    header = struct.pack("<III", 0x46546C67, 2, total_len)
+    c0 = struct.pack("<II", len(json_chunk), 0x4E4F534A) + json_chunk
+    c1 = struct.pack("<II", len(bin_chunk), 0x004E4942) + bin_chunk
+    return header + c0 + c1
+
+
 def file_url(path: Path) -> str:
     posix = path.resolve().as_posix()
     return "file:///" + urllib.parse.quote(posix, safe="/:")
@@ -141,6 +203,9 @@ def main():
                 lambda x, y: (20 + (y // 4), 28, 42, 255),
             )
         )
+        # Grounded 1.8m glTF 2.0 binary (.glb) fixture for v0.6 3D diagnostics
+        hero_glb = tmp / "hero_lowpoly.glb"
+        hero_glb.write_bytes(make_glb_bytes())
 
         # Extract ZIP to a folder with Korean characters and spaces (build temp ZIP if missing)
         effective_zip = ZIP_PATH
@@ -732,28 +797,44 @@ def main():
                 )
                 page.set_viewport_size({"width": 1280, "height": 900})
 
-            # --- 10e1b. v0.5 Quality Gate, AI-vs-Human Metric Comparison & 2D Sheet Loop Preview ---
-            # 1) 1st-pass pixel diagnostics on ivory_char.png (currently dark custom bg active from 10e)
-            page.click("#proc-bg-checker")
-            qa_checker = page.evaluate("() => window.CPT.processor.getQualityReport()")
+            # --- 10e1b. v0.6 Dedicated '에셋 진단' Tab: 2D Sprite + Sheet + 3D .glb ---
+            # Verify 3 top tabs exist and embedded #proc-quality-panel was removed from #panel-processor
+            tab_count = page.locator(".app-tabs [role='tab']").count()
+            embedded_qa_exists = page.locator("#panel-processor #proc-quality-panel").count()
+            record(
+                "E2E-27f1 v0.6 Top bar has 3 tabs and quality panel moved out of processor",
+                tab_count == 3 and embedded_qa_exists == 0,
+                f"tab_count={tab_count}, embedded_qa={embedded_qa_exists}",
+            )
+
+            # Click '에셋 진단으로 보내기' from processor tab -> switches to Diagnostics tab (2D)
+            page.click("#send-to-diag-btn")
+            page.wait_for_selector("#panel-diagnostics:not([hidden])")
+            page.wait_for_timeout(150)
+            diag_kind_2d = page.inner_text("#diag-kind-badge")
+
+            # 1) 1st-pass pixel diagnostics on ivory_char.png inside Diagnostics tab
+            page.click("#diag-bg-checker")
+            qa_checker = page.evaluate("() => window.CPT.diagnostics.getQualityReport()")
             checker_contrast = next(c for c in qa_checker["checks"] if c["id"] == "bg_contrast")
-            page.click("#proc-bg-dark")
-            qa_dark = page.evaluate("() => window.CPT.processor.getQualityReport()")
+            page.click("#diag-bg-dark")
+            qa_dark = page.evaluate("() => window.CPT.diagnostics.getQualityReport()")
             dark_contrast = next(c for c in qa_dark["checks"] if c["id"] == "bg_contrast")
             record(
-                "E2E-27f2 v0.5 Pixel quality gate checks 5 rules honestly (checker info -> dark ratio)",
-                len(qa_checker["checks"]) == 5
+                "E2E-27f2 v0.6 Diagnostics tab 2D quality gate checks 5 rules honestly (checker info -> dark ratio)",
+                ("2D 스프라이트" in diag_kind_2d)
+                and len(qa_checker["checks"]) == 5
                 and checker_contrast["status"] == "info"
                 and checker_contrast["metric"] == "미확인"
                 and dark_contrast["status"] == "pass"
                 and (":1" in dark_contrast["metric"]),
-                f"checker={checker_contrast['metric']}, dark={dark_contrast['metric']}",
+                f"kind={diag_kind_2d}, checker={checker_contrast['metric']}, dark={dark_contrast['metric']}",
             )
 
             # 2) AI metric paste & comparison + overlay + human mismatch fix prompt
             page.click("#qa-tab-compare")
             page.click("#qa-ai-sample-btn")
-            cmp_sample = page.evaluate("() => window.CPT.processor.getAiComparison()")
+            cmp_sample = page.evaluate("() => window.CPT.diagnostics.getAiComparison()")
             bad_ai_json = json.dumps({
                 "width": 128,
                 "height": 128,
@@ -765,7 +846,7 @@ def main():
             })
             page.fill("#qa-ai-input", bad_ai_json)
             page.wait_for_timeout(120)
-            cmp_bad = page.evaluate("() => window.CPT.processor.getAiComparison()")
+            cmp_bad = page.evaluate("() => window.CPT.diagnostics.getAiComparison()")
             diff_text = page.inner_text("#qa-diff-tbody")
             page.click("#qa-human-mismatch")
             page.fill("#qa-human-note", "오른팔 소켓이 허공에 찍혀 있어요")
@@ -788,7 +869,7 @@ def main():
             page.wait_for_timeout(100)
             fix_fb = page.inner_text("#qa-fix-fb")
             record(
-                "E2E-27f3 v0.5 AI-vs-measured comparison catches floating socket & builds fix prompt",
+                "E2E-27f3 v0.6 2D AI-vs-measured comparison catches floating socket & builds fix prompt",
                 cmp_sample["summary"]["status"] == "match"
                 and cmp_bad["summary"]["status"] == "mismatch"
                 and cmp_bad["summary"]["mismatchCount"] >= 2
@@ -798,43 +879,27 @@ def main():
                 f"sample={cmp_sample['summary']['status']}, bad_mismatches={cmp_bad['summary']['mismatchCount']}",
             )
 
-            # Capture desktop & mobile screenshots of AI comparison mode + top overlay preview
             if SCREENSHOT_DIR is not None:
                 SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
                 page.set_viewport_size({"width": 1280, "height": 900})
-                page.locator("#proc-preview-canvas").scroll_into_view_if_needed()
-                page.wait_for_timeout(120)
-                page.screenshot(path=str(SCREENSHOT_DIR / "v05_overlay_preview_1280.png"), full_page=False)
-                page.locator("#proc-quality-panel").scroll_into_view_if_needed()
-                page.wait_for_timeout(120)
-                page.screenshot(path=str(SCREENSHOT_DIR / "v05_compare_desktop_1280.png"), full_page=False)
-                page.set_viewport_size({"width": 375, "height": 812})
-                page.locator("#proc-quality-panel").scroll_into_view_if_needed()
-                page.wait_for_timeout(120)
-                qa_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
-                page.screenshot(path=str(SCREENSHOT_DIR / "v05_compare_mobile_375.png"), full_page=False)
-                record(
-                    "E2E-27f4 v0.5 Quality & AI compare mobile viewport (375px) has zero horizontal overflow",
-                    qa_overflow <= 1,
-                    f"overflow={qa_overflow}px",
-                )
-                page.set_viewport_size({"width": 1280, "height": 900})
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(150)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v06_diag_2d_desktop_1280.png"), full_page=True)
 
-            # 3) 2D sprite sheet auto-detect & loop preview controls (load 384x64 walk_sheet_6f.png, then restore ivory_char)
-            page.set_input_files("#proc-file-input", str(sheet_png))
+            # 3) 2D sprite sheet auto-detect & loop preview inside Diagnostics tab
+            page.set_input_files("#diag-file-input", str(sheet_png))
             page.wait_for_timeout(200)
             sheet_badge_vis = page.is_visible("#qa-sheet-badge")
             page.click("#qa-tab-sheet")
             page.click("#qa-cols-auto")
             page.check("#qa-anim-onion", force=True)
-            # Pause via step button & verify frame advances
             before_lbl = page.inner_text("#qa-anim-frame-label")
             page.click("#qa-anim-next")
             after_lbl = page.inner_text("#qa-anim-frame-label")
-            sheet_rep = page.evaluate("() => window.CPT.processor.getSheetReport()")
+            sheet_rep = page.evaluate("() => window.CPT.diagnostics.getSheetReport()")
             by_id = {c["id"]: c for c in sheet_rep["checks"]}
             record(
-                "E2E-27f5 v0.5 2D sheet auto-detects 6 frames, detects right-edge bleed, and steps loop preview",
+                "E2E-27f5 v0.6 2D sheet auto-detects 6 frames, detects right-edge bleed, and steps loop preview",
                 sheet_badge_vis
                 and sheet_rep["cols"] == 6
                 and len(sheet_rep["checks"]) == 3
@@ -845,18 +910,75 @@ def main():
                 and after_lbl.endswith("/ 6"),
                 f"cols={sheet_rep['cols']}, bleed={by_id['foot_jitter']['metric']}, frame={before_lbl}->{after_lbl}",
             )
-            if SCREENSHOT_DIR is not None:
-                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
-                page.locator("#proc-quality-panel").scroll_into_view_if_needed()
-                page.wait_for_timeout(120)
-                page.screenshot(path=str(SCREENSHOT_DIR / "v05_sheet_desktop_1280.png"), full_page=False)
 
-            # Restore clean ivory_char.png + sprite_128 pixel_64 state for v0.4 handoff checks below
+            # 4) 3D .glb upload, 6 checks, clips/joints details, camera presets, and AI 3D comparison
             page.click("#qa-tab-compare")
             page.click("#qa-ai-clear-btn")
-            page.click("#qa-tab-pixels")
-            page.set_input_files("#proc-file-input", str(ivory_char_png))
+            page.click("#qa-tab-auto")
+            page.set_input_files("#diag-file-input", str(hero_glb))
+            page.wait_for_function("() => window.CPT.diagnostics.getAssetKind() === 'model3d'")
             page.wait_for_timeout(150)
+            kind_3d = page.inner_text("#diag-kind-badge")
+            stage_3d_vis = page.is_visible("#diag-3d-stage")
+            sheet_tab_hidden = page.evaluate("() => document.getElementById('qa-tab-sheet').hidden")
+            rep_3d = page.evaluate("() => window.CPT.diagnostics.getModel3dReport()")
+            details_3d_txt = page.inner_text("#qa-3d-details")
+
+            page.click("#diag-3d-front")
+            page.click("#diag-3d-side")
+            page.click("#diag-3d-iso")
+
+            page.click("#qa-tab-compare")
+            page.click("#qa-ai-sample-btn")
+            cmp_3d_sample = page.evaluate("() => window.CPT.diagnostics.getAiComparison()")
+            bad_3d_json = json.dumps({
+                "triangles": 9999,
+                "minY": 0.8,
+                "animations": ["Idle", "Run"],
+                "sockets": {"rarm": [5, 5, 5]},
+            })
+            page.fill("#qa-ai-input", bad_3d_json)
+            page.wait_for_timeout(120)
+            cmp_3d_bad = page.evaluate("() => window.CPT.diagnostics.getAiComparison()")
+            diff_3d_txt = page.inner_text("#qa-diff-tbody")
+            fix_3d_txt = page.input_value("#qa-fix-output")
+            record(
+                "E2E-27f6 v0.6 3D .glb diagnostics passes 6 checks, shows Idle/Walk, switches cameras, catches AI 3D mismatch",
+                ("3D 모델 (.glb)" in kind_3d)
+                and stage_3d_vis
+                and sheet_tab_hidden is True
+                and rep_3d["overall"]["status"] == "pass"
+                and len(rep_3d["checks"]) == 6
+                and ("Idle" in details_3d_txt and "Walk" in details_3d_txt)
+                and cmp_3d_sample["summary"]["status"] == "match"
+                and cmp_3d_bad["summary"]["status"] == "mismatch"
+                and ("허공" in diff_3d_txt)
+                and ("hero_lowpoly.glb" in fix_3d_txt),
+                f"kind={kind_3d}, overall={rep_3d['overall']['status']}, bad_mismatches={cmp_3d_bad['summary']['mismatchCount']}",
+            )
+
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(150)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v06_diag_3d_desktop_1280.png"), full_page=True)
+                page.set_viewport_size({"width": 375, "height": 812})
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(150)
+                diag_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                page.screenshot(path=str(SCREENSHOT_DIR / "v06_diag_3d_mobile_375.png"), full_page=True)
+                record(
+                    "E2E-27f4 v0.6 Diagnostics 3D tab mobile viewport (375px) has zero horizontal overflow",
+                    diag_overflow <= 1,
+                    f"overflow={diag_overflow}px",
+                )
+                page.set_viewport_size({"width": 1280, "height": 900})
+
+            diag_body_txt = page.inner_text("body")
+            # Switch back to processor tab for v0.4 handoff checks below
+            page.click("#tab-processor")
+            page.wait_for_timeout(120)
 
             # --- 10e2. v0.4 Universal 2D/3D Standalone AI Handoff Generator E2E Tests ---
             # Sync project context from prompt tab first
@@ -980,16 +1102,19 @@ def main():
                 f"ok={copy_ok_fb!r}, len={copied_len}, deny={copy_deny_fb!r}",
             )
 
-            # 6) Forbidden external tool 0-match audit across both tabs DOM and all 4 handoff prompts
+            # 6) Forbidden external tool 0-match audit across all 3 tabs DOM and all 4 handoff prompts
             proc_body = page.inner_text("body")
             page.click("#tab-prompt")
             prompt_body = page.inner_text("body")
+            page.click("#tab-diagnostics")
+            diag_live_body = page.inner_text("body")
             page.click("#tab-processor")
             forbidden_kws = ("meshy", "tripo", "rodin", "pixellab", "trellis", "mixamo", "accurig", "blender", "spine")
             forbidden_hits = []
             for label, txt in [
                 ("prompt_dom", prompt_body),
                 ("proc_dom", proc_body),
+                ("diag_dom", diag_body_txt + "\n" + diag_live_body),
                 ("ho_2d", ho_2d_updated),
                 ("ho_dir", ho_dir),
                 ("ho_3d_code", ho_3d_code),
@@ -1002,7 +1127,7 @@ def main():
                     if kw in low:
                         forbidden_hits.append(f"{label}:{kw}")
             record(
-                "E2E-27k v0.4 Zero forbidden external tool names across both tabs DOM and all 4 handoff prompts",
+                "E2E-27k v0.6 Zero forbidden external tool names across all 3 tabs DOM and all 4 handoff prompts",
                 len(forbidden_hits) == 0,
                 f"forbidden_hits={forbidden_hits}",
             )

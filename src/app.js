@@ -759,7 +759,9 @@
 
       if (imageFiles.length > 0) {
         ev.preventDefault();
-        if (CPT.processor && typeof CPT.processor.isActiveTab === "function" && CPT.processor.isActiveTab()) {
+        if (CPT.diagnostics && typeof CPT.diagnostics.isActiveTab === "function" && CPT.diagnostics.isActiveTab()) {
+          CPT.diagnostics.loadFile(imageFiles[0]);
+        } else if (CPT.processor && typeof CPT.processor.isActiveTab === "function" && CPT.processor.isActiveTab()) {
           CPT.processor.loadFile(imageFiles[0]);
         } else {
           handleFiles(imageFiles);

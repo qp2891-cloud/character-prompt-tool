@@ -13,6 +13,7 @@ const storageMod = require("../src/storage.js");
 const assetProcessor = require("../src/asset-processor.js");
 const assetHandoff = require("../src/asset-handoff.js");
 const assetQuality = require("../src/asset-quality.js");
+const model3dInspector = require("../src/model3d-inspector.js");
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1119,4 +1120,248 @@ test("v0.5 corner sampling protects already-transparent sheets touching one edge
   const rgba = makeRgbaBuffer(w, h, (x) => ((x % 32) < 4 ? [0, 0, 0, 0] : [210, 120, 40, 255]));
   const sampled = assetProcessor.sampleCornerBackgroundColor(rgba, w, h);
   assert.equal(sampled.allTransparent, true);
+});
+
+// --- v0.6 3D Model (.glb / .gltf) Diagnostics & AI Comparison Tests ---
+
+function makeTestGlb({
+  minY = 0,
+  height = 1.8,
+  width = 0.6,
+  depth = 0.4,
+  jointNames = [],
+  animationNames = [],
+  nodeTranslation = null
+} = {}) {
+  const hw = width / 2;
+  const hd = depth / 2;
+  const y0 = minY;
+  const y1 = minY + height;
+  // Simple box (8 vertices, 12 triangles = 36 indices)
+  const positions = new Float32Array([
+    -hw, y0, -hd,  hw, y0, -hd,  hw, y1, -hd, -hw, y1, -hd,
+    -hw, y0,  hd,  hw, y0,  hd,  hw, y1,  hd, -hw, y1,  hd
+  ]);
+  const indices = new Uint16Array([
+    0, 2, 1, 0, 3, 2,
+    4, 5, 6, 4, 6, 7,
+    0, 1, 5, 0, 5, 4,
+    2, 3, 7, 2, 7, 6,
+    0, 4, 7, 0, 7, 3,
+    1, 2, 6, 1, 6, 5
+  ]);
+  const timeData = new Float32Array([0, 1.0]);
+
+  const posBytes = Buffer.from(positions.buffer);
+  const idxBytes = Buffer.from(indices.buffer);
+  const timeBytes = Buffer.from(timeData.buffer);
+
+  const binChunks = [posBytes, idxBytes];
+  let idxOffset = posBytes.length;
+  let totalBin = posBytes.length + idxBytes.length;
+  let timeOffset = totalBin;
+  if (animationNames.length > 0) {
+    binChunks.push(timeBytes);
+    totalBin += timeBytes.length;
+  }
+  const padBin = (4 - (totalBin % 4)) % 4;
+  if (padBin > 0) binChunks.push(Buffer.alloc(padBin));
+  const binBuf = Buffer.concat(binChunks);
+
+  const bufferViews = [
+    { buffer: 0, byteOffset: 0, byteLength: posBytes.length, target: 34962 },
+    { buffer: 0, byteOffset: idxOffset, byteLength: idxBytes.length, target: 34963 }
+  ];
+  const accessors = [
+    {
+      bufferView: 0,
+      componentType: 5126,
+      count: 8,
+      type: "VEC3",
+      min: [-hw, y0, -hd],
+      max: [hw, y1, hd]
+    },
+    {
+      bufferView: 1,
+      componentType: 5123,
+      count: 36,
+      type: "SCALAR"
+    }
+  ];
+  if (animationNames.length > 0) {
+    bufferViews.push({ buffer: 0, byteOffset: timeOffset, byteLength: timeBytes.length });
+    accessors.push({ bufferView: 2, componentType: 5126, count: 2, type: "SCALAR", min: [0], max: [1.0] });
+  }
+
+  const meshNode = { name: "BodyMesh", mesh: 0 };
+  if (nodeTranslation) meshNode.translation = nodeTranslation;
+  const nodes = [meshNode];
+  const jointIndices = [];
+  for (const jn of jointNames) {
+    jointIndices.push(nodes.length);
+    nodes.push({ name: jn });
+  }
+
+  const gltf = {
+    asset: { version: "2.0" },
+    buffers: [{ byteLength: totalBin }],
+    bufferViews,
+    accessors,
+    materials: [{ name: "DefaultMat" }],
+    meshes: [{ name: "Body", primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    nodes,
+    scenes: [{ nodes: [0] }],
+    scene: 0
+  };
+  if (jointIndices.length > 0) {
+    gltf.skins = [{ name: "Armature", joints: jointIndices }];
+  }
+  if (animationNames.length > 0) {
+    gltf.animations = animationNames.map((name) => ({
+      name,
+      samplers: [{ input: 2, output: 0, interpolation: "LINEAR" }],
+      channels: [{ sampler: 0, target: { node: 0, path: "translation" } }]
+    }));
+  }
+
+  const jsonRaw = Buffer.from(JSON.stringify(gltf), "utf8");
+  const jsonPad = (4 - (jsonRaw.length % 4)) % 4;
+  const jsonBuf = jsonPad > 0 ? Buffer.concat([jsonRaw, Buffer.alloc(jsonPad, 0x20)]) : jsonRaw;
+
+  const totalLen = 12 + 8 + jsonBuf.length + 8 + binBuf.length;
+  const out = Buffer.alloc(totalLen);
+  out.writeUInt32LE(0x46546c67, 0); // "glTF"
+  out.writeUInt32LE(2, 4);
+  out.writeUInt32LE(totalLen, 8);
+  out.writeUInt32LE(jsonBuf.length, 12);
+  out.writeUInt32LE(0x4e4f534a, 16); // "JSON"
+  jsonBuf.copy(out, 20);
+  const binChunkStart = 20 + jsonBuf.length;
+  out.writeUInt32LE(binBuf.length, binChunkStart);
+  out.writeUInt32LE(0x004e4942, binChunkStart + 4); // "BIN\0"
+  binBuf.copy(out, binChunkStart + 8);
+  return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength);
+}
+
+test("v0.6 model3d: grounded 1.8m .glb with joints and animations passes all 6 checks", () => {
+  const buf = makeTestGlb({
+    minY: 0,
+    height: 1.8,
+    width: 0.6,
+    depth: 0.4,
+    jointNames: ["Root", "Head", "RightHand"],
+    animationNames: ["Idle", "Walk"]
+  });
+  const parsed = model3dInspector.parseModelFileData(buf, "hero_lowpoly.glb");
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.format, "GLB");
+  assert.equal(parsed.triangleCount, 12);
+  assert.equal(parsed.jointCount, 3);
+  assert.equal(parsed.animationCount, 2);
+  assert.deepEqual(parsed.animationNames, ["Idle", "Walk"]);
+  assert.equal(parsed.hasMissingExternalBuffers, false);
+  assert.equal(parsed.previewGeometry.hasGeometry, true);
+  assert.equal(parsed.bbox3d.minY, 0);
+  assert.equal(parsed.bbox3d.height, 1.8);
+
+  const report = model3dInspector.analyzeModel3d(parsed);
+  assert.equal(report.checks.length, 6);
+  for (const ch of report.checks) {
+    assert.equal(ch.status, "pass", `Expected pass for ${ch.id}, got ${ch.status}: ${ch.metric}`);
+  }
+  assert.equal(report.overall.status, "pass");
+});
+
+test("v0.6 model3d: floating huge .glb flags grounding fail, scale warn, rig_anim info", () => {
+  const buf = makeTestGlb({
+    minY: 50,
+    height: 180,
+    width: 60,
+    depth: 40,
+    jointNames: [],
+    animationNames: []
+  });
+  const parsed = model3dInspector.parseModelFileData(buf, "giant_floating.glb");
+  assert.equal(parsed.ok, true);
+  const report = model3dInspector.analyzeModel3d(parsed);
+  const byId = (id) => report.checks.find((c) => c.id === id);
+  assert.equal(byId("grounding").status, "fail");
+  assert.equal(byId("scale").status, "warn");
+  assert.equal(byId("rig_anim").status, "info");
+  assert.equal(report.overall.status, "fail");
+});
+
+test("v0.6 model3d: corrupt binary fails cleanly without throwing", () => {
+  const bad = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).buffer;
+  const parsed = model3dInspector.parseModelFileData(bad, "broken.glb");
+  assert.equal(parsed.ok, false);
+  assert.ok(parsed.error && parsed.error.length > 0);
+});
+
+test("v0.6 model3d: .gltf with external .bin reports missing buffer honestly", () => {
+  const gltfText = JSON.stringify({
+    asset: { version: "2.0" },
+    buffers: [{ uri: "external_mesh.bin", byteLength: 1024 }],
+    accessors: [
+      { componentType: 5126, count: 8, type: "VEC3", min: [-0.3, 0, -0.2], max: [0.3, 1.7, 0.2] },
+      { componentType: 5123, count: 36, type: "SCALAR" }
+    ],
+    materials: [{ name: "Mat" }],
+    meshes: [{ name: "Hero", primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    nodes: [{ name: "HeroNode", mesh: 0 }],
+    scenes: [{ nodes: [0] }],
+    scene: 0
+  });
+  const parsed = model3dInspector.parseGltfJsonText(gltfText, "hero.gltf", gltfText.length);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.format, "GLTF");
+  assert.equal(parsed.hasMissingExternalBuffers, true);
+  assert.equal(parsed.previewGeometry.hasGeometry, false);
+  assert.equal(parsed.bbox3d.height, 1.7);
+  const report = model3dInspector.analyzeModel3d(parsed);
+  assert.equal(report.checks.find((c) => c.id === "format").status, "warn");
+});
+
+test("v0.6 model3d: AI metrics compare detects match, floating socket mismatch, and sanitizes paths", () => {
+  const buf = makeTestGlb({
+    minY: 0,
+    height: 1.8,
+    width: 0.6,
+    depth: 0.4,
+    jointNames: ["Root", "Head"],
+    animationNames: ["Idle", "Walk"]
+  });
+  const parsed = model3dInspector.parseModelFileData(buf, "hero.glb");
+  const report = model3dInspector.analyzeModel3d(parsed);
+
+  const sampleJson = model3dInspector.buildSampleAi3dMetricsJson(report);
+  const okAi = model3dInspector.parseAi3dMetricsText(sampleJson);
+  assert.equal(okAi.ok, true);
+  const okCmp = model3dInspector.compareAiMetricsWithModel3d(okAi, report);
+  assert.equal(okCmp.summary.status, "match");
+  assert.equal(okCmp.summary.mismatchCount, 0);
+
+  const badAi = model3dInspector.parseAi3dMetricsText(JSON.stringify({
+    triangles: 9999,
+    minY: 0.8,
+    animations: ["Idle", "Run"],
+    sockets: { rarm: [5, 5, 5] }
+  }));
+  const badCmp = model3dInspector.compareAiMetricsWithModel3d(badAi, report);
+  assert.equal(badCmp.summary.status, "mismatch");
+  assert.ok(badCmp.summary.mismatchCount >= 4);
+  const rarmItem = badCmp.items.find((it) => it.id === "socket:rarm");
+  assert.equal(rarmItem.status, "mismatch");
+  assert.match(rarmItem.deltaText, /허공/);
+
+  const fixPrompt = model3dInspector.build3dDiscrepancyFixPrompt(
+    badCmp,
+    "mismatch",
+    "파일 C:\\Users\\secret\\hero.glb 오른팔 소켓 확인",
+    "hero.glb"
+  );
+  assert.match(fixPrompt, /hero\.glb/);
+  assert.match(fixPrompt, /허공/);
+  assert.doesNotMatch(fixPrompt, /C:\\Users\\secret/);
+  assert.match(fixPrompt, /로컬 경로 제외/);
 });

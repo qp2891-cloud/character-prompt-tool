@@ -1452,6 +1452,130 @@ kbd {
   color: var(--text);
 }
 
+/* v0.6 Dedicated Asset Diagnostics Tab */
+.proc-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.proc-cta-row .btn-cta {
+  flex: 1 1 160px;
+}
+
+.btn-cta-sub {
+  flex: 1 1 150px;
+}
+
+.diag-panel-wrap {
+  display: grid;
+  gap: 16px;
+}
+
+.diag-intake-card {
+  padding: 16px 20px;
+}
+
+.diag-drop-zone {
+  margin-top: 10px;
+  padding: 14px 16px;
+}
+
+.diag-grid {
+  align-items: start;
+}
+
+.diag-preview-panel,
+.diag-results-panel {
+  padding: 18px 20px;
+  min-width: 0;
+}
+
+.diag-preview-head {
+  margin-bottom: 10px;
+}
+
+.diag-preview-head .panel-title {
+  margin: 0;
+}
+
+.diag-empty-stage {
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.diag-stage-wrap {
+  display: grid;
+  gap: 10px;
+}
+
+.diag-canvas-stage {
+  margin-top: 0;
+  min-height: 260px;
+}
+
+#diag-2d-canvas,
+#diag-3d-canvas {
+  display: block;
+  width: 100%;
+  max-width: 460px;
+  height: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+}
+
+#diag-3d-canvas {
+  cursor: grab;
+  touch-action: none;
+}
+
+#diag-3d-canvas.is-dragging {
+  cursor: grabbing;
+}
+
+.diag-3d-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.diag-3d-hint {
+  margin: 0;
+}
+
+.diag-subtabs {
+  margin-top: 0;
+}
+
+.qa-3d-details {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+
+.qa-tag-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  background: #fafbfa;
+}
+
+.qa-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.qa-sheet-grid-narrow {
+  grid-template-columns: 1fr;
+}
+
 /* v0.5 Asset Quality Gate & AI Metric Alignment Inspector */
 .quality-panel {
   margin-top: 18px;
@@ -1958,8 +2082,14 @@ kbd {
   .app-tab {
     flex: 1 1 0;
     text-align: center;
-    padding: 8px 10px;
-    font-size: 0.86rem;
+    padding: 8px 6px;
+    font-size: 0.8rem;
+  }
+
+  .diag-intake-card,
+  .diag-preview-panel,
+  .diag-results-panel {
+    padding: 14px;
   }
 
   .proc-stage {
