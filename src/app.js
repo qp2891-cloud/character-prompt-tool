@@ -56,7 +56,12 @@
     promptDetails: document.getElementById("prompt-details"),
     promptOutput: document.getElementById("prompt-output"),
     factsContent: document.getElementById("facts-content"),
+    resultPanel: document.getElementById("result-panel"),
+    stepInd1: document.getElementById("step-ind-1"),
+    stepInd2: document.getElementById("step-ind-2"),
+    stepInd3: document.getElementById("step-ind-3"),
     actApprove: document.getElementById("act-approve"),
+    actAuto: document.getElementById("act-auto"),
     actIdle: document.getElementById("act-idle"),
     actWalk: document.getElementById("act-walk"),
     actEdit: document.getElementById("act-edit"),
@@ -72,6 +77,8 @@
   var lastAssembled = null;
   var lastPlan = null;
   var isComposing = false;
+  var confirmFlashTimer = null;
+  var resultStage = "preview"; // "preview" | "confirmed" | "copied"
 
   function setNotice(targetEl, text, kind) {
     if (!targetEl) return;
@@ -368,6 +375,61 @@
     });
   }
 
+  function updateWorkflowSteps(hasDesign, isReady) {
+    if (!el.stepInd1 || !el.stepInd2 || !el.stepInd3) return;
+    [el.stepInd1, el.stepInd2, el.stepInd3].forEach(function (item) {
+      item.classList.remove("is-current", "is-done");
+    });
+
+    if (!hasDesign) {
+      el.stepInd1.classList.add("is-current");
+      return;
+    }
+
+    el.stepInd1.classList.add("is-done");
+    if (isReady && (resultStage === "confirmed" || resultStage === "copied")) {
+      el.stepInd2.classList.add("is-done");
+      el.stepInd3.classList.add(resultStage === "copied" ? "is-done" : "is-current");
+    } else if (isReady) {
+      el.stepInd2.classList.add("is-current");
+      el.stepInd3.classList.add("is-current");
+    } else {
+      el.stepInd2.classList.add("is-current");
+    }
+  }
+
+  function updateResultBadge(ready) {
+    if (!el.resultBadge) return;
+    if (!ready) {
+      el.resultBadge.hidden = true;
+      el.resultBadge.className = "status-badge";
+      return;
+    }
+    el.resultBadge.hidden = false;
+    if (resultStage === "copied") {
+      el.resultBadge.textContent = "복사 완료";
+      el.resultBadge.className = "status-badge is-confirmed";
+    } else if (resultStage === "confirmed") {
+      el.resultBadge.textContent = "지시문 확정됨";
+      el.resultBadge.className = "status-badge is-confirmed";
+    } else {
+      el.resultBadge.textContent = "자동 미리보기";
+      el.resultBadge.className = "status-badge is-preview";
+    }
+  }
+
+  function flashResultPanel() {
+    if (!el.resultPanel) return;
+    el.resultPanel.classList.remove("is-confirmed");
+    // Force reflow so rapid consecutive clicks restart highlight transition.
+    void el.resultPanel.offsetWidth;
+    el.resultPanel.classList.add("is-confirmed");
+    if (confirmFlashTimer) clearTimeout(confirmFlashTimer);
+    confirmFlashTimer = setTimeout(function () {
+      if (el.resultPanel) el.resultPanel.classList.remove("is-confirmed");
+    }, 1200);
+  }
+
   function updateContextActionButtons(snapshot, plan) {
     var hasImages = snapshot.assetOrder && snapshot.assetOrder.length > 0;
     var canApprove = hasImages && snapshot.approvedAssetId !== (snapshot.defectTargetAssetId || snapshot.candidateAssetIds[snapshot.candidateAssetIds.length - 1] || snapshot.originalAssetId);
@@ -377,7 +439,12 @@
       ? "기준 확정됨"
       : "기준으로 확정";
 
-    var activeIntent = plan ? plan.intent : snapshot.activeMode;
+    var activeMode = snapshot.activeMode || "auto";
+    if (el.actAuto) {
+      el.actAuto.classList.toggle("is-active", activeMode === "auto");
+    }
+
+    var activeIntent = activeMode === "auto" ? null : (plan ? plan.intent : activeMode);
     var map = [
       [el.actIdle, "idle"],
       [el.actWalk, "walk"],
@@ -396,8 +463,9 @@
       }
     });
 
+    var effectiveIntent = plan ? plan.intent : activeMode;
     if (el.equipUsageBar) {
-      var showEquipBar = activeIntent === "standalone_equip";
+      var showEquipBar = effectiveIntent === "standalone_equip";
       el.equipUsageBar.hidden = !showEquipBar;
       var resolvedUsage = (plan && plan.equipUsage) || snapshot.equipUsage || "3d";
       var is2d = resolvedUsage === "2d";
@@ -437,7 +505,9 @@
     if (!hasImage && !hasOrigDesc && !hasInput && !hasExplicitMode) {
       lastPlan = null;
       lastAssembled = null;
-      el.resultBadge.hidden = true;
+      resultStage = "preview";
+      updateResultBadge(false);
+      updateWorkflowSteps(false, false);
       el.emptyResult.hidden = false;
       el.needsDesignBox.hidden = true;
       el.resultContent.hidden = true;
@@ -461,7 +531,9 @@
     el.emptyResult.hidden = true;
 
     if (!assembled.ready) {
-      el.resultBadge.hidden = true;
+      resultStage = "preview";
+      updateResultBadge(false);
+      updateWorkflowSteps(false, false);
       el.needsDesignBox.hidden = false;
       el.needsDesignText.textContent = assembled.summary;
       el.resultContent.hidden = true;
@@ -474,7 +546,8 @@
 
     el.needsDesignBox.hidden = true;
     el.resultContent.hidden = false;
-    el.resultBadge.hidden = false;
+    updateResultBadge(true);
+    updateWorkflowSteps(true, true);
     el.resultSummary.textContent = assembled.summary;
     if (el.multiviewWarn) {
       el.multiviewWarn.hidden = !(plan.intent === "pose_3d_multiview" && plan.missingFrontReference);
@@ -565,6 +638,9 @@
     var text = lastAssembled.promptText;
 
     var onSuccess = function () {
+      resultStage = "copied";
+      updateResultBadge(true);
+      updateWorkflowSteps(true, true);
       setCopyFeedback("지시문을 복사했어요.", "ok");
     };
     var onFail = function () {
@@ -686,6 +762,7 @@
       store.setInputText(el.requestInput.value, false);
     });
     el.requestInput.addEventListener("input", function () {
+      resultStage = "preview";
       setCopyFeedback("", "");
       if (!isComposing) {
         store.setInputText(el.requestInput.value, false);
@@ -705,12 +782,14 @@
     el.copyBtn.addEventListener("click", copyPrompt);
 
     el.undoBtn.addEventListener("click", function () {
+      resultStage = "preview";
       setCopyFeedback("", "");
       setNotice(el.uploadStatus, "", "");
       store.undo();
     });
 
     el.resetBtn.addEventListener("click", function () {
+      resultStage = "preview";
       cache.clear();
       CPT.storage.clearDraft();
       isHydrating = true;
@@ -750,6 +829,14 @@
       }
     });
 
+    if (el.actAuto) {
+      el.actAuto.addEventListener("click", function () {
+        resultStage = "preview";
+        setCopyFeedback("", "");
+        store.setMode("auto");
+      });
+    }
+
     [
       [el.actIdle, "idle"],
       [el.actWalk, "walk"],
@@ -761,6 +848,7 @@
     ].forEach(function (pair) {
       if (!pair[0]) return;
       pair[0].addEventListener("click", function () {
+        resultStage = "preview";
         setCopyFeedback("", "");
         var targetMode = pair[1];
         // Commit previous context (including initial description or prior frame/hand) before switching mode
@@ -773,11 +861,20 @@
           hasOriginalDesc: hasOrigDesc,
           activeMode: "auto"
         });
-        // If text field currently holds a different action request (not matching targetMode), clear it so the clicked action wins cleanly
-        if (el.requestInput.value.trim() && parsedNow.intent !== targetMode && !parsedNow.isCharacterDescriptionCandidate) {
+        // Only clear text when it is an explicit conflicting action phrase (never erase plain descriptions like "오른팔 커터")
+        if (
+          el.requestInput.value.trim() &&
+          parsedNow.intent !== targetMode &&
+          parsedNow.intent !== "base_design"
+        ) {
           store.setInputText("", true);
           el.requestInput.value = "";
-        } else if (parsedNow.isCharacterDescriptionCandidate && targetMode !== "base_design" && targetMode !== "pose_3d_front" && targetMode !== "standalone_equip") {
+        } else if (
+          parsedNow.isCharacterDescriptionCandidate &&
+          targetMode !== "base_design" &&
+          targetMode !== "pose_3d_front" &&
+          targetMode !== "standalone_equip"
+        ) {
           store.setOriginalDescription(parsedNow.rawText);
           store.setInputText("", true);
           el.requestInput.value = "";
@@ -828,8 +925,22 @@
     if (parsed.isCharacterDescriptionCandidate && !hasOrigDesc) {
       store.setOriginalDescription(parsed.rawText);
     }
-    render(store.getSnapshot());
+    var nextSnap = store.getSnapshot();
+    var nextPlan = CPT.rules.resolvePlan(nextSnap, parsed);
+    var nextAssembled = CPT.assembler.assemblePrompt(nextPlan);
+    if (nextAssembled.ready) {
+      resultStage = "confirmed";
+    } else {
+      resultStage = "preview";
+    }
+    render(nextSnap);
     commitCurrentTask();
+    if (nextAssembled.ready) {
+      flashResultPanel();
+      if (window.innerWidth < 900 && el.resultPanel && typeof el.resultPanel.scrollIntoView === "function") {
+        el.resultPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
   }
 
   // Expose minimal read-only inspection helper only when debugging manually

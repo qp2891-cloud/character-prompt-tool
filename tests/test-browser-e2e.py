@@ -154,9 +154,13 @@ def main():
             page.wait_for_selector("#request-input")
 
             # Initial empty state (no fake character pre-filled, no mandatory settings visible)
+            step1_cur = "is-current" in (page.get_attribute("#step-ind-1", "class") or "")
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v021_empty_desktop_1280.png"), full_page=True)
             record(
-                "E2E-01 Initial empty state & zero fake character",
-                page.is_visible("#empty-result") and not page.is_visible("#result-content"),
+                "E2E-01 Initial empty state & step 1 active with zero fake character",
+                page.is_visible("#empty-result") and not page.is_visible("#result-content") and step1_cur,
             )
 
             # Bare action without design prompts for design input
@@ -458,36 +462,54 @@ def main():
                 not mv_warn_after,
             )
 
-            # 10c. Standalone equipment mode + project slot/equipment context + 3D/2D toggle
+            # 10c. Standalone equipment mode + project slot/equipment context + 3D/2D toggle + final CTA
             page.click("#project-details > summary")
             page.fill("#ctx-slots", "6개 신체 슬롯")
             page.fill("#ctx-equipment", "오른팔 커터, 왼팔 문짝 방패")
             page.click("#act-equip")
             page.fill("#request-input", "오른팔 커터")
-            page.press("#request-input", "Enter")
+            page.click("#apply-btn")
+            badge_confirmed = page.inner_text("#result-badge")
+            step2_done = "is-done" in (page.get_attribute("#step-ind-2", "class") or "")
             p_eq_3d = page.input_value("#prompt-output")
             page.click("#equip-usage-2d")
             p_eq_2d = page.input_value("#prompt-output")
             captures["v02_equip_3d"] = p_eq_3d
             captures["v02_equip_2d"] = p_eq_2d
             record(
-                "E2E-23 v0.2 Standalone equipment reflects slot/memo & switches 3D/2D usage",
+                "E2E-23 v0.2 Standalone equipment reflects slot/memo, confirms CTA, & switches 3D/2D",
                 ("캐릭터 몸체, 팔, 손, 얼굴을 절대 그리지 말고" in p_eq_3d)
                 and ("6개 신체 슬롯" in p_eq_3d)
                 and ("3D Image-to-3D (.glb)" in p_eq_3d)
-                and ("2D 오버레이용" in p_eq_2d),
+                and ("2D 오버레이용" in p_eq_2d)
+                and (badge_confirmed == "지시문 확정됨")
+                and step2_done,
+                f"badge={badge_confirmed!r}",
             )
 
-            # Capture AFTER screenshots in active v0.2 state (desktop + mobile)
+            # Auto button resets manual mode back to automatic detection
+            page.click("#act-auto")
+            auto_active = "is-active" in (page.get_attribute("#act-auto", "class") or "")
+            auto_mode = page.evaluate("() => window.CPT.app.getState().activeMode")
+            record(
+                "E2E-23b v0.2.1 '#act-auto' resets manual preset back to automatic mode",
+                auto_active and auto_mode == "auto",
+            )
+            # Re-enable standalone_equip for screenshot capture
+            page.click("#act-equip")
+            page.click("#equip-usage-2d")
+            page.click("#apply-btn")
+
+            # Capture AFTER screenshots in active v0.2.1 state (desktop + mobile)
             if SCREENSHOT_DIR is not None:
                 SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
                 page.set_viewport_size({"width": 1280, "height": 900})
                 page.wait_for_timeout(120)
-                page.screenshot(path=str(SCREENSHOT_DIR / "after_desktop_1280_equip.png"), full_page=True)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v021_active_desktop_1280.png"), full_page=True)
                 page.set_viewport_size({"width": 375, "height": 812})
                 page.wait_for_timeout(120)
                 overflow_v02 = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
-                page.screenshot(path=str(SCREENSHOT_DIR / "after_mobile_375_equip.png"), full_page=True)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v021_active_mobile_375.png"), full_page=True)
                 record(
                     "E2E-24 v0.2 Mobile viewport (375px) has zero horizontal overflow",
                     overflow_v02 <= 1,

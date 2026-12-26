@@ -29,113 +29,171 @@
       </div>
     </header>
 
+    <ol id="workflow-steps" class="workflow-steps" aria-label="작업 순서 안내">
+      <li id="step-ind-1" class="step-item is-current">
+        <span class="step-num" aria-hidden="true">1</span>
+        <div class="step-copy">
+          <strong>디자인 넣기</strong>
+          <span>그림 또는 외형 한 줄</span>
+        </div>
+      </li>
+      <li id="step-ind-2" class="step-item">
+        <span class="step-num" aria-hidden="true">2</span>
+        <div class="step-copy">
+          <strong>작업 고르기</strong>
+          <span>선택 · 자동 판단</span>
+        </div>
+      </li>
+      <li id="step-ind-3" class="step-item">
+        <span class="step-num" aria-hidden="true">3</span>
+        <div class="step-copy">
+          <strong>만들기 · 복사</strong>
+          <span>확인 후 AI 전달</span>
+        </div>
+      </li>
+    </ol>
+
     <div id="storage-status" class="inline-notice storage-status" role="status" aria-live="polite" hidden></div>
 
     <main class="workspace-grid">
-      <section class="panel input-panel" aria-labelledby="input-heading">
-        <div class="panel-heading-row">
-          <h2 id="input-heading" class="panel-title">캐릭터 디자인 입력</h2>
-          <span class="subtle-pill">필수 설정 없음</span>
-        </div>
-        <p class="lead-prompt">캐릭터 그림을 넣거나, 원하는 모습을 한 줄로 적어 주세요.</p>
+      <section class="panel input-panel" aria-labelledby="step1-heading">
+        <!-- Step 1: Design Input -->
+        <div class="step-block">
+          <div class="step-block-header">
+            <span class="step-badge">1단계</span>
+            <h2 id="step1-heading" class="step-title">디자인 넣기</h2>
+            <span class="subtle-pill">필수 설정 없음</span>
+          </div>
+          <p class="lead-prompt">그림을 넣거나 원하는 모습을 한 줄로 적어 주세요. 둘 중 하나만 있어도 됩니다.</p>
 
-        <div
-          id="drop-zone"
-          class="drop-zone"
-          role="button"
-          tabindex="0"
-          aria-describedby="drop-zone-hint"
-        >
-          <input
-            type="file"
-            id="file-input"
-            accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
-            class="sr-only"
-          />
-          <div class="drop-zone-inner">
-            <div class="drop-icon" aria-hidden="true">+</div>
-            <div class="drop-copy">
-              <strong>그림 파일 넣기</strong>
-              <span id="drop-zone-hint">눌러서 선택하거나 끌어다 놓으세요 · 이미지 붙여넣기 가능 (PNG·JPEG·WebP)</span>
+          <div
+            id="drop-zone"
+            class="drop-zone"
+            role="button"
+            tabindex="0"
+            aria-describedby="drop-zone-hint"
+          >
+            <input
+              type="file"
+              id="file-input"
+              accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+              class="sr-only"
+            />
+            <div class="drop-zone-inner">
+              <div class="drop-icon" aria-hidden="true">+</div>
+              <div class="drop-copy">
+                <strong>그림 파일 넣기</strong>
+                <span id="drop-zone-hint">눌러서 선택하거나 끌어다 놓으세요 · 이미지 붙여넣기 가능 (PNG·JPEG·WebP)</span>
+              </div>
             </div>
           </div>
+
+          <div id="upload-status" class="inline-notice" role="status" aria-live="polite" hidden></div>
+
+          <div id="asset-tray" class="asset-tray" hidden>
+            <div class="tray-header">
+              <div>
+                <span class="tray-title">넣은 그림</span>
+                <span class="tray-sub">역할은 언제든 바꿀 수 있어요</span>
+              </div>
+              <button type="button" id="act-approve" class="btn btn-secondary btn-sm" data-action="approve" hidden>기준으로 확정</button>
+            </div>
+            <ul id="asset-list" class="asset-list"></ul>
+          </div>
+
+          <div class="field-group">
+            <label for="request-input" class="field-label">외형 설명 또는 원하는 요청</label>
+            <textarea
+              id="request-input"
+              class="request-input"
+              rows="3"
+              placeholder="예: 하얀 탐사복의 작은 로봇 · 머리만 은색으로 · 걷기 만들어 줘"
+            ></textarea>
+            <span class="input-hint">적는 즉시 오른쪽에 초안이 반영돼요. <kbd>Enter</kbd>를 누르면 바로 확정됩니다.</span>
+          </div>
         </div>
 
-        <div id="upload-status" class="inline-notice" role="status" aria-live="polite" hidden></div>
-
-        <div id="asset-tray" class="asset-tray" hidden>
-          <div class="tray-header">
-            <span class="tray-title">넣은 그림</span>
-            <span class="tray-sub">역할은 언제든 바꿀 수 있어요</span>
+        <!-- Step 2: Unified Mode Selection -->
+        <div class="step-block">
+          <div class="step-block-header">
+            <span class="step-badge">2단계</span>
+            <h2 class="step-title">작업 종류 고르기</h2>
+            <span class="subtle-pill">선택 · 자동 판단</span>
           </div>
-          <ul id="asset-list" class="asset-list"></ul>
-        </div>
 
-        <div class="field-group">
-          <label for="request-input" class="field-label">외형 설명 또는 요청</label>
-          <textarea
-            id="request-input"
-            class="request-input"
-            rows="3"
-            placeholder="예: 하얀 탐사복의 작은 로봇 · 머리만 은색으로 · 걷기 만들어 줘"
-          ></textarea>
-          <div class="input-helper-row">
-            <span class="input-hint">적으면 바로 지시문이 바뀌어요. <kbd>Enter</kbd>를 누르면 현재 작업으로 기록됩니다.</span>
-            <button type="button" id="apply-btn" class="btn btn-secondary btn-sm">이 요청 적용</button>
-          </div>
-        </div>
-
-        <div class="preset-strip" aria-label="3D 및 단독 장비 프리셋">
-          <span class="preset-strip-label">3D · 장비 프리셋</span>
-          <div class="action-buttons">
-            <button type="button" id="act-3d-front" class="btn btn-chip" data-action="pose_3d_front">3D용 정면 A-포즈</button>
-            <button type="button" id="act-3d-multiview" class="btn btn-chip" data-action="pose_3d_multiview">멀티뷰 옆·뒷모습</button>
-            <button type="button" id="act-equip" class="btn btn-chip" data-action="standalone_equip">단독 장비 파츠</button>
-          </div>
-          <div id="equip-usage-bar" class="equip-usage-bar" role="group" aria-label="장비 파츠 용도 선택" hidden>
-            <span class="equip-usage-label">장비 용도</span>
-            <div class="segmented-group">
-              <button type="button" id="equip-usage-3d" class="btn-seg is-active" aria-pressed="true">3D 생성용 (.glb)</button>
-              <button type="button" id="equip-usage-2d" class="btn-seg" aria-pressed="false">2D 오버레이용</button>
+          <div class="mode-group" aria-label="기본 및 2D 작업 선택">
+            <span class="mode-group-label">기본 · 2D 동작 · 수정</span>
+            <div class="action-buttons">
+              <button type="button" id="act-auto" class="btn btn-chip is-active" data-action="auto">자동 판단</button>
+              <button type="button" id="act-idle" class="btn btn-chip" data-action="idle">대기</button>
+              <button type="button" id="act-walk" class="btn btn-chip" data-action="walk">걷기</button>
+              <button type="button" id="act-edit" class="btn btn-chip" data-action="local_edit">이 부분만 수정</button>
+              <button type="button" id="act-diag" class="btn btn-chip" data-action="game_diagnosis">게임에서만 이상해</button>
             </div>
           </div>
-        </div>
 
-        <details id="project-details" class="disclosure">
-          <summary class="disclosure-summary">기존 프로젝트 정보 (선택)</summary>
-          <div class="disclosure-body">
-            <p class="disclosure-note">이미 정해진 게임 조건이 있을 때만 적어 주세요. 비워 두어도 됩니다.</p>
-            <div class="optional-grid">
-              <label class="optional-field">
-                <span>시점</span>
-                <input type="text" id="ctx-viewpoint" placeholder="예: 측면, 2:1 쿼터뷰" />
-              </label>
-              <label class="optional-field">
-                <span>신체 슬롯 수</span>
-                <input type="text" id="ctx-slots" placeholder="예: 6개 신체 슬롯" />
-              </label>
-              <label class="optional-field optional-span">
-                <span>장비 메모</span>
-                <input type="text" id="ctx-equipment" placeholder="예: 양손 소총, 고정 장비 1개" />
-              </label>
-              <label class="optional-check optional-span">
-                <input type="checkbox" id="ctx-bg" />
-                <span>실제 게임 배경 이미지를 함께 확인할 수 있음</span>
-              </label>
+          <div class="mode-group" aria-label="3D 및 단독 장비 프리셋">
+            <span class="mode-group-label">3D · 장비 파츠</span>
+            <div class="action-buttons">
+              <button type="button" id="act-3d-front" class="btn btn-chip" data-action="pose_3d_front">3D용 정면 A-포즈</button>
+              <button type="button" id="act-3d-multiview" class="btn btn-chip" data-action="pose_3d_multiview">멀티뷰 옆·뒷모습</button>
+              <button type="button" id="act-equip" class="btn btn-chip" data-action="standalone_equip">단독 장비 파츠</button>
+            </div>
+            <div id="equip-usage-bar" class="equip-usage-bar" role="group" aria-label="장비 파츠 용도 선택" hidden>
+              <span class="equip-usage-label">장비 용도</span>
+              <div class="segmented-group">
+                <button type="button" id="equip-usage-3d" class="btn-seg is-active" aria-pressed="true">3D 생성용 (.glb)</button>
+                <button type="button" id="equip-usage-2d" class="btn-seg" aria-pressed="false">2D 오버레이용</button>
+              </div>
             </div>
           </div>
-        </details>
+
+          <details id="project-details" class="disclosure">
+            <summary class="disclosure-summary">기존 프로젝트 정보 추가 (선택)</summary>
+            <div class="disclosure-body">
+              <p class="disclosure-note">이미 정해진 게임 조건이 있을 때만 적어 주세요. 비워 두어도 됩니다.</p>
+              <div class="optional-grid">
+                <label class="optional-field">
+                  <span>시점</span>
+                  <input type="text" id="ctx-viewpoint" placeholder="예: 측면, 2:1 쿼터뷰" />
+                </label>
+                <label class="optional-field">
+                  <span>신체 슬롯 수</span>
+                  <input type="text" id="ctx-slots" placeholder="예: 6개 신체 슬롯" />
+                </label>
+                <label class="optional-field optional-span">
+                  <span>장비 메모</span>
+                  <input type="text" id="ctx-equipment" placeholder="예: 양손 소총, 고정 장비 1개" />
+                </label>
+                <label class="optional-check optional-span">
+                  <input type="checkbox" id="ctx-bg" />
+                  <span>실제 게임 배경 이미지를 함께 확인할 수 있음</span>
+                </label>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- Step 3: Clear Final Generate CTA -->
+        <div class="step-cta-footer">
+          <button type="button" id="apply-btn" class="btn btn-primary btn-cta">제작 지시문 만들기</button>
+          <p class="step-cta-hint">입력이 끝나면 눌러 현재 단계로 확정하세요. 오른쪽에서 바로 복사할 수 있어요.</p>
+        </div>
       </section>
 
-      <section class="panel result-panel" aria-labelledby="result-heading">
+      <section id="result-panel" class="panel result-panel" aria-labelledby="result-heading">
         <div class="panel-heading-row">
-          <h2 id="result-heading" class="panel-title">전달할 제작 지시문</h2>
-          <span id="result-badge" class="status-badge" hidden>지시문 준비됨</span>
+          <h2 id="result-heading" class="panel-title">완성된 지시문</h2>
+          <span id="result-badge" class="status-badge" hidden>자동 미리보기</span>
         </div>
 
         <div id="empty-result" class="empty-state">
           <p class="empty-title">아직 만든 지시문이 없어요.</p>
-          <p class="empty-desc">왼쪽에 캐릭터 그림 한 장이나 짧은 외형 설명을 넣으면, AI에 바로 복사해 줄 한국어 지시문이 여기에 나타나요.</p>
+          <ol class="empty-guide">
+            <li>왼쪽 <strong>1단계</strong>에 캐릭터 그림이나 외형 한 줄을 넣으세요.</li>
+            <li>필요하면 <strong>2단계</strong>에서 원하는 작업 종류를 고르세요.</li>
+            <li><strong>[제작 지시문 만들기]</strong>를 누른 뒤 여기서 복사하세요.</li>
+          </ol>
         </div>
 
         <div id="needs-design-box" class="needs-design-box" role="status" aria-live="polite" hidden>
@@ -166,19 +224,8 @@
           </div>
 
           <div class="copy-bar">
-            <button type="button" id="copy-btn" class="btn btn-primary btn-lg">지시문 복사</button>
+            <button type="button" id="copy-btn" class="btn btn-primary btn-lg btn-copy-main">지시문 복사</button>
             <span id="copy-feedback" class="copy-feedback" role="status" aria-live="polite"></span>
-          </div>
-
-          <div class="context-actions" aria-label="이어서 할 작업">
-            <span class="context-actions-label">이어서 하기</span>
-            <div class="action-buttons">
-              <button type="button" id="act-approve" class="btn btn-chip" data-action="approve">기준으로 확정</button>
-              <button type="button" id="act-idle" class="btn btn-chip" data-action="idle">대기</button>
-              <button type="button" id="act-walk" class="btn btn-chip" data-action="walk">걷기</button>
-              <button type="button" id="act-edit" class="btn btn-chip" data-action="local_edit">이 부분만 수정</button>
-              <button type="button" id="act-diag" class="btn btn-chip" data-action="game_diagnosis">게임에서만 이상해</button>
-            </div>
           </div>
 
           <details id="prompt-details" class="disclosure">
@@ -194,6 +241,8 @@
               <div id="facts-content" class="facts-grid"></div>
             </div>
           </details>
+
+          <p class="next-step-hint">외부 AI 결과를 받으셨다면 왼쪽 1단계에 그림을 추가하고, 2단계에서 <strong>이 부분만 수정</strong>이나 <strong>게임에서만 이상해</strong>를 선택해 이어 가세요.</p>
         </div>
       </section>
     </main>
