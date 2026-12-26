@@ -49,6 +49,7 @@
     var sumG = 0;
     var sumB = 0;
     var count = 0;
+    var transparentCount = 0;
 
     for (var i = 0; i < coords.length; i++) {
       var x = coords[i][0];
@@ -59,10 +60,12 @@
         sumG += rgba[idx + 1];
         sumB += rgba[idx + 2];
         count += 1;
+      } else {
+        transparentCount += 1;
       }
     }
 
-    if (count === 0) {
+    if (count === 0 || transparentCount >= 2) {
       return { r: 255, g: 255, b: 255, allTransparent: true };
     }
     return {
@@ -426,7 +429,7 @@
     var resultRgba = imgData.data;
     var removedCount = 0;
 
-    if (cfg.bgRemoveEnabled !== false) {
+    if (cfg.bgRemoveEnabled !== false && (cfg.customTargetColor || !sampledColor.allTransparent)) {
       var ff = floodFillRemoveBackground(imgData.data, srcW, srcH, {
         enabled: true,
         targetColor: targetColor,
@@ -490,6 +493,7 @@
     return {
       cleanCanvas: cleanCanvas,
       pixelatedCanvas: pixelatedCanvas,
+      bgRemovedCanvas: workCanvas,
       width: placement.canvasW,
       height: placement.canvasH,
       trimBox: trimBox,
@@ -577,6 +581,11 @@
       ctx.restore();
     }
 
+    // Optional v0.5 non-destructive inspection overlays (measured green vs AI orange/rose)
+    if (!opts.eyedropperMode && opts.overlayData) {
+      drawInspectionOverlays(ctx, dx, dy, drawW, drawH, opts.overlayData, assetCanvas.width, assetCanvas.height);
+    }
+
     return {
       dx: dx,
       dy: dy,
@@ -585,6 +594,146 @@
       zoomRatio: drawW / assetCanvas.width,
       crispNearest: crispNearest
     };
+  }
+
+  function drawTagLabel(ctx, text, x, y, bgColor, fgColor, canvasW, canvasH) {
+    ctx.save();
+    ctx.font = "bold 11px sans-serif";
+    var metrics = ctx.measureText(text);
+    var padX = 5;
+    var boxW = Math.ceil(metrics.width) + padX * 2;
+    var boxH = 17;
+    var bx = Math.max(2, Math.min(canvasW - boxW - 2, Math.round(x)));
+    var by = Math.max(2, Math.min(canvasH - boxH - 2, Math.round(y)));
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(bx, by, boxW, boxH);
+    ctx.strokeStyle = "rgba(255,255,255,0.85)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx + 0.5, by + 0.5, boxW - 1, boxH - 1);
+    ctx.fillStyle = fgColor;
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, bx + padX, by + boxH / 2 + 0.5);
+    ctx.restore();
+  }
+
+  function drawInspectionOverlays(ctx, dx, dy, drawW, drawH, ov, defaultW, defaultH) {
+    var aw = Math.max(1, Number(ov.assetW) || defaultW || 1);
+    var ah = Math.max(1, Number(ov.assetH) || defaultH || 1);
+    var cw = ctx.canvas.width;
+    var ch = ctx.canvas.height;
+    var sx = function (px) { return dx + (px / aw) * drawW; };
+    var sy = function (py) { return dy + (py / ah) * drawH; };
+
+    ctx.save();
+
+    // 1. Measured (tool pixel truth) in emerald green
+    if (ov.showMeasured && ov.measuredBbox && !ov.measuredBbox.empty) {
+      var mb = ov.measuredBbox;
+      var rx = sx(mb.minX);
+      var ry = sy(mb.minY);
+      var rw = (mb.w / aw) * drawW;
+      var rh = (mb.h / ah) * drawH;
+
+      ctx.strokeStyle = "#10b981";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(0, rw - 1), Math.max(0, rh - 1));
+      drawTagLabel(ctx, "실측 영역", rx, ry - 19, "rgba(16, 185, 129, 0.92)", "#ffffff", cw, ch);
+
+      if (typeof ov.measuredFootY === "number") {
+        var fy = sy(ov.measuredFootY);
+        ctx.beginPath();
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = "#10b981";
+        ctx.lineWidth = 1.5;
+        ctx.moveTo(dx, fy);
+        ctx.lineTo(dx + drawW, fy);
+        ctx.stroke();
+      }
+
+      if (typeof ov.measuredCenterX === "number") {
+        var cx = sx(ov.measuredCenterX);
+        ctx.beginPath();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(16, 185, 129, 0.7)";
+        ctx.lineWidth = 1.25;
+        ctx.moveTo(cx, dy);
+        ctx.lineTo(cx, dy + drawH);
+        ctx.stroke();
+      }
+    }
+
+    // 2. AI reported metrics in orange / rose
+    var ai = ov.aiMetrics;
+    if (ai) {
+      if (ai.bbox && ai.bbox.px) {
+        var ab = ai.bbox.px;
+        var arx = sx(ab.x);
+        var ary = sy(ab.y);
+        var arw = (ab.w / aw) * drawW;
+        var arh = (ab.h / ah) * drawH;
+        ctx.strokeStyle = "#f97316";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(arx + 0.5, ary + 0.5, Math.max(0, arw - 1), Math.max(0, arh - 1));
+        drawTagLabel(ctx, "AI 영역", arx + arw - 50, ary + 2, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
+      }
+
+      if (ai.footY && typeof ai.footY.px === "number") {
+        var afy = sy(ai.footY.px);
+        ctx.beginPath();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = "#f97316";
+        ctx.lineWidth = 2;
+        ctx.moveTo(dx, afy);
+        ctx.lineTo(dx + drawW, afy);
+        ctx.stroke();
+        drawTagLabel(ctx, "AI 발바닥", dx + drawW - 64, afy - 19, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
+      }
+
+      if (ai.pivot && ai.pivot.px) {
+        var px = sx(ai.pivot.px.x);
+        var py = sy(ai.pivot.px.y);
+        ctx.setLineDash([]);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(px, py, 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = "#f97316";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 6, 0, Math.PI * 2);
+        ctx.moveTo(px - 10, py);
+        ctx.lineTo(px + 10, py);
+        ctx.moveTo(px, py - 10);
+        ctx.lineTo(px, py + 10);
+        ctx.stroke();
+        drawTagLabel(ctx, "AI 피벗", px + 8, py - 19, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
+      }
+
+      if (ai.sockets && typeof ai.sockets === "object") {
+        var keys = Object.keys(ai.sockets);
+        for (var i = 0; i < keys.length; i++) {
+          var key = keys[i];
+          var sc = ai.sockets[key];
+          if (!sc || !sc.px) continue;
+          var qx = sx(sc.px.x);
+          var qy = sy(sc.px.y);
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.fillStyle = "#e11d48";
+          ctx.arc(qx, qy, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = "#ffffff";
+          ctx.stroke();
+          drawTagLabel(ctx, key, qx + 7, qy - 8, "rgba(225, 29, 72, 0.92)", "#ffffff", cw, ch);
+        }
+      }
+    }
+
+    ctx.restore();
   }
 
   function canvasToPngBlob(canvas) {

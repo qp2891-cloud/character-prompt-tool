@@ -12,6 +12,7 @@ const assembler = require("../src/assembler.js");
 const storageMod = require("../src/storage.js");
 const assetProcessor = require("../src/asset-processor.js");
 const assetHandoff = require("../src/asset-handoff.js");
+const assetQuality = require("../src/asset-quality.js");
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -903,4 +904,219 @@ test("v0.4 exhaustive external-tool audit: literal ZERO forbidden tool names acr
     const content = fs.readFileSync(filePath, "utf8");
     assert.doesNotMatch(content, FORBIDDEN_TOOL_RE, `Forbidden tool name found in ${path.basename(filePath)}`);
   }
+});
+
+// --- v0.5 Asset Quality Gate, AI Metric Alignment & 2D Sheet Loop Tests ---
+
+function makeRgbaBuffer(w, h, fillFn) {
+  const buf = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [r, g, b, a] = fillFn(x, y);
+      const o = (y * w + x) * 4;
+      buf[o] = r; buf[o + 1] = g; buf[o + 2] = b; buf[o + 3] = a;
+    }
+  }
+  return buf;
+}
+
+test("v0.5 quality gate: clean sprite passes, checker reports contrast info, dark/matching bg scores honestly", () => {
+  const buf = makeRgbaBuffer(40, 40, (x, y) =>
+    x >= 10 && x <= 29 && y >= 8 && y <= 31 ? [230, 232, 235, 255] : [0, 0, 0, 0]
+  );
+  const onChecker = assetQuality.analyzeProcessedAsset(buf, 40, 40, {
+    preset: "square_1024",
+    bgMode: "checker",
+    bgColorRgb: null
+  });
+  const byId = (arr, id) => arr.find((c) => c.id === id);
+  assert.equal(byId(onChecker.checks, "transparency").status, "pass");
+  assert.equal(byId(onChecker.checks, "edge_clip").status, "pass");
+  assert.equal(byId(onChecker.checks, "halo_fringe").status, "pass");
+  assert.equal(byId(onChecker.checks, "interior_holes").status, "pass");
+  assert.equal(byId(onChecker.checks, "bg_contrast").status, "info");
+  assert.equal(byId(onChecker.checks, "bg_contrast").metric, "미확인");
+  assert.equal(onChecker.overall.status, "pass");
+  assert.equal(onChecker.measured.footY, 32);
+  assert.equal(onChecker.measured.centerX, 20);
+
+  const onDark = assetQuality.analyzeProcessedAsset(buf, 40, 40, {
+    preset: "square_1024",
+    bgMode: "dark",
+    bgColorRgb: assetQuality.parseHexColor("#181D24")
+  });
+  assert.equal(byId(onDark.checks, "bg_contrast").status, "pass");
+  assert.ok(onDark.measured.contrastRatio >= 10);
+
+  const onMatching = assetQuality.analyzeProcessedAsset(buf, 40, 40, {
+    preset: "square_1024",
+    bgMode: "custom",
+    bgColorRgb: { r: 228, g: 230, b: 232 }
+  });
+  assert.equal(byId(onMatching.checks, "bg_contrast").status, "fail");
+});
+
+test("v0.5 quality gate: catches opaque bg, edge clips, bottom-center exception, halo fringe, and interior holes", () => {
+  const byId = (arr, id) => arr.find((c) => c.id === id);
+
+  // Completely opaque image -> transparency fail
+  const opaque = makeRgbaBuffer(20, 20, () => [100, 120, 140, 255]);
+  const rOpaque = assetQuality.analyzeProcessedAsset(opaque, 20, 20, { preset: "square_1024" });
+  assert.equal(byId(rOpaque.checks, "transparency").status, "fail");
+  assert.equal(rOpaque.overall.status, "fail");
+
+  // Bottom-center sprite touching bottom only -> edge_clip pass; touching top -> warn
+  const bottomOk = makeRgbaBuffer(20, 20, (x, y) =>
+    x >= 6 && x <= 13 && y >= 5 && y <= 19 ? [20, 40, 60, 255] : [0, 0, 0, 0]
+  );
+  const rBottom = assetQuality.analyzeProcessedAsset(bottomOk, 20, 20, {
+    preset: "sprite_2d",
+    align: "bottom-center"
+  });
+  assert.equal(byId(rBottom.checks, "edge_clip").status, "pass");
+  assert.equal(byId(rBottom.checks, "transparency").status, "pass");
+
+  const topClip = makeRgbaBuffer(20, 20, (x, y) =>
+    x >= 6 && x <= 13 && y >= 0 && y <= 15 ? [20, 40, 60, 255] : [0, 0, 0, 0]
+  );
+  assert.equal(byId(assetQuality.analyzeProcessedAsset(topClip, 20, 20, { preset: "sprite_2d", align: "bottom-center" }).checks, "edge_clip").status, "warn");
+  assert.equal(byId(assetQuality.analyzeProcessedAsset(topClip, 20, 20, { preset: "original", trimEnabled: true }).checks, "edge_clip").status, "info");
+
+  // Heavy semi-transparent fringe -> halo fail
+  const halo = makeRgbaBuffer(20, 20, (x, y) =>
+    x >= 6 && x <= 13 && y >= 6 && y <= 13 ? [200, 200, 200, 120] : [0, 0, 0, 0]
+  );
+  assert.equal(byId(assetQuality.analyzeProcessedAsset(halo, 20, 20, { preset: "square_1024" }).checks, "halo_fringe").status, "fail");
+
+  // Enclosed interior hole -> warn with significantComponentCount === 1
+  const holed = makeRgbaBuffer(30, 30, (x, y) => {
+    const insideOuter = x >= 6 && x <= 23 && y >= 6 && y <= 23;
+    const insideHole = x >= 12 && x <= 16 && y >= 12 && y <= 16;
+    return insideOuter && !insideHole ? [80, 90, 100, 255] : [0, 0, 0, 0];
+  });
+  const holeReport = assetQuality.analyzeProcessedAsset(holed, 30, 30, { preset: "square_1024" });
+  assert.equal(byId(holeReport.checks, "interior_holes").status, "warn");
+  assert.equal(holeReport.measured.holeCount, 1);
+});
+
+test("v0.5 AI metrics parser: supports raw JSON, markdown fenced JSON, free-form Korean text, and empty input", () => {
+  const fenced = "분석 결과입니다:\n```json\n{\"width\":128,\"height\":128,\"cols\":6,\"pivot\":{\"x\":0.5,\"y\":1.0},\"footY\":1.0,\"bbox\":{\"x\":0.25,\"y\":0.1,\"w\":0.5,\"h\":0.85},\"sockets\":{\"head\":[0.5,0.2]},\"transparentBg\":true,\"contrastRatio\":4.5}\n```";
+  const pJson = assetQuality.parseAiMetricsText(fenced, 128, 128);
+  assert.equal(pJson.ok, true);
+  assert.equal(pJson.sourceFormat, "json");
+  assert.equal(pJson.metrics.width, 128);
+  assert.equal(pJson.metrics.cols, 6);
+  assert.equal(pJson.metrics.pivot.px.x, 64);
+  assert.equal(pJson.metrics.pivot.px.y, 128);
+  assert.equal(pJson.metrics.footY.px, 128);
+  assert.equal(pJson.metrics.sockets.head.px.x, 64);
+  assert.equal(pJson.metrics.transparentBg, true);
+  assert.equal(pJson.metrics.contrastRatio, 4.5);
+
+  const pText = assetQuality.parseAiMetricsText("크기 128x128, 6프레임, 피벗 (0.5, 1.0), 발바닥 y=120, 대비 5.2:1, 투명 배경, rarm=(0.75, 0.52)", 128, 128);
+  assert.equal(pText.ok, true);
+  assert.equal(pText.sourceFormat, "text");
+  assert.equal(pText.metrics.width, 128);
+  assert.equal(pText.metrics.cols, 6);
+  assert.equal(pText.metrics.footY.px, 120);
+  assert.equal(pText.metrics.contrastRatio, 5.2);
+  assert.equal(pText.metrics.transparentBg, true);
+  assert.equal(pText.metrics.sockets.rarm.px.x, 96);
+
+  assert.equal(assetQuality.parseAiMetricsText("", 128, 128).ok, false);
+  assert.equal(assetQuality.parseAiMetricsText("아무 숫자 없는 잡담", 128, 128).ok, false);
+});
+
+test("v0.5 AI vs measured comparison & discrepancy fix prompt detect floating sockets, IoU mismatch, and sanitize paths", () => {
+  const buf = makeRgbaBuffer(100, 100, (x, y) =>
+    x >= 30 && x <= 69 && y >= 10 && y <= 89 ? [220, 220, 220, 255] : [0, 0, 0, 0]
+  );
+  const qReport = assetQuality.analyzeProcessedAsset(buf, 100, 100, {
+    preset: "square_1024",
+    bgMode: "dark",
+    bgColorRgb: { r: 24, g: 29, b: 36 }
+  });
+
+  // Matching AI judgment
+  const matchingAi = assetQuality.parseAiMetricsText(
+    JSON.stringify({
+      width: 100,
+      height: 100,
+      transparentBg: true,
+      pivot: [0.5, 0.9],
+      footY: 90,
+      bbox: { x: 30, y: 10, w: 40, h: 80 },
+      sockets: { head: [50, 25] }
+    }),
+    100,
+    100
+  );
+  const matchCmp = assetQuality.compareAiMetricsWithAsset(matchingAi, qReport, buf, 100, 100, null);
+  assert.equal(matchCmp.summary.status, "match");
+  assert.equal(matchCmp.summary.mismatchCount, 0);
+
+  // Mismatched AI judgment (floating socket in empty space + bad size + shifted footY)
+  const badAi = assetQuality.parseAiMetricsText(
+    JSON.stringify({
+      width: 64,
+      height: 64,
+      footY: 50,
+      bbox: { x: 0, y: 0, w: 30, h: 30 },
+      sockets: { rarm: [5, 5] }
+    }),
+    100,
+    100
+  );
+  const badCmp = assetQuality.compareAiMetricsWithAsset(badAi, qReport, buf, 100, 100, null);
+  assert.equal(badCmp.summary.status, "mismatch");
+  assert.ok(badCmp.summary.mismatchCount >= 3);
+  const sockItem = badCmp.items.find((it) => it.id === "socket:rarm");
+  assert.equal(sockItem.status, "mismatch");
+  assert.match(sockItem.deltaText, /허공/);
+
+  const fixPrompt = assetQuality.buildDiscrepancyFixPrompt(badCmp, "mismatch", "오른팔 소켓이 허공에 있음 C:\\Users\\secret\\a.png", "asset_square_1024.png");
+  assert.match(fixPrompt, /asset_square_1024\.png/);
+  assert.match(fixPrompt, /AI 판단/);
+  assert.match(fixPrompt, /실제 측정/);
+  assert.match(fixPrompt, /오른팔 소켓이 허공에 있음/);
+  assert.doesNotMatch(fixPrompt, /C:\\Users\\secret/);
+  assert.match(fixPrompt, /로컬 경로 제외/);
+});
+
+test("v0.5 2D sprite sheet grid suggestion, uniform pass, and jitter/empty-cell detection", () => {
+  assert.deepEqual(assetQuality.suggestSheetGrid(384, 64), { cols: 6, rows: 1, likelySheet: true });
+  assert.equal(assetQuality.suggestSheetGrid(128, 128).likelySheet, false);
+
+  // Uniform 6-frame sheet (384x64, each cell 64x64, char x:[16..47] y:[8..59])
+  const uniform = makeRgbaBuffer(384, 64, (x, y) => {
+    const lx = x % 64;
+    return lx >= 16 && lx <= 47 && y >= 8 && y <= 59 ? [50, 100, 120, 255] : [0, 0, 0, 0];
+  });
+  const uRep = assetQuality.analyzeSpriteSheet(uniform, 384, 64, { cols: 6, rows: 1, rowIndex: 0 });
+  assert.equal(uRep.overall.status, "pass");
+  assert.equal(uRep.checks.find((c) => c.id === "cell_coverage").status, "pass");
+  assert.equal(uRep.checks.find((c) => c.id === "height_consistency").status, "pass");
+  assert.equal(uRep.checks.find((c) => c.id === "foot_jitter").status, "pass");
+
+  // Jittery 4-frame sheet (256x64): frame 0 tall, frame 1 short & floating, frame 2 shifted, frame 3 empty
+  const jittery = makeRgbaBuffer(256, 64, (x, y) => {
+    const cell = Math.floor(x / 64);
+    const lx = x % 64;
+    if (cell === 0 && lx >= 16 && lx <= 47 && y >= 4 && y <= 60) return [50, 100, 120, 255];
+    if (cell === 1 && lx >= 16 && lx <= 47 && y >= 10 && y <= 40) return [50, 100, 120, 255];
+    if (cell === 2 && lx >= 16 && lx <= 47 && y >= 14 && y <= 58) return [50, 100, 120, 255];
+    return [0, 0, 0, 0];
+  });
+  const jRep = assetQuality.analyzeSpriteSheet(jittery, 256, 64, { cols: 4, rows: 1, rowIndex: 0 });
+  assert.equal(jRep.checks.find((c) => c.id === "cell_coverage").status, "warn");
+  assert.equal(jRep.checks.find((c) => c.id === "height_consistency").status, "fail");
+  assert.equal(jRep.checks.find((c) => c.id === "foot_jitter").status, "fail");
+});
+
+test("v0.5 corner sampling protects already-transparent sheets touching one edge", () => {
+  const w = 128;
+  const h = 32;
+  const rgba = makeRgbaBuffer(w, h, (x) => ((x % 32) < 4 ? [0, 0, 0, 0] : [210, 120, 40, 255]));
+  const sampled = assetProcessor.sampleCornerBackgroundColor(rgba, w, h);
+  assert.equal(sampled.allTransparent, true);
 });

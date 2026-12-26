@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>게임 캐릭터 프롬프트 도구</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a35'/%3E%3Cpath d='M9 9h6v6H9zm8 0h6v6h-6zM9 17h14v6H9z' fill='%23e8f2ee'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=0.4.1" />
+  <link rel="stylesheet" href="styles.css?v=0.5.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -443,6 +443,163 @@
         </section>
       </div>
 
+      <section id="proc-quality-panel" class="panel quality-panel" aria-labelledby="quality-heading">
+        <div class="qa-panel-header">
+          <div class="step-block-header qa-header-left">
+            <span class="step-badge">진단</span>
+            <h2 id="quality-heading" class="step-title">에셋 적합성 진단 · AI 수치 대조</h2>
+            <span id="qa-overall-badge" class="qa-badge is-info">그림 대기 중</span>
+          </div>
+          <label class="inline-switch qa-overlay-switch">
+            <input type="checkbox" id="qa-overlay-toggle" checked />
+            <span>미리보기에 실측·AI 겹쳐 보기</span>
+          </label>
+        </div>
+
+        <div class="qa-subtabs" role="tablist" aria-label="에셋 진단 탭">
+          <button type="button" role="tab" id="qa-tab-pixels" class="qa-subtab is-active" aria-selected="true" aria-controls="qa-pane-pixels">1차 픽셀 진단</button>
+          <button type="button" role="tab" id="qa-tab-compare" class="qa-subtab" aria-selected="false" aria-controls="qa-pane-compare">AI 수치 대조 · 인간 검수 <span id="qa-compare-badge" class="qa-mini-badge" hidden></span></button>
+          <button type="button" role="tab" id="qa-tab-sheet" class="qa-subtab" aria-selected="false" aria-controls="qa-pane-sheet">2D 시트 루프 재생 <span id="qa-sheet-badge" class="qa-mini-badge" hidden>시트 감지</span></button>
+        </div>
+
+        <div id="qa-pane-pixels" role="tabpanel" aria-labelledby="qa-tab-pixels">
+          <div id="qa-empty" class="empty-state qa-empty-box">
+            <p class="empty-desc">가공할 그림을 넣으면 투명 분리·잘림·헤일로·내부 구멍·배경 대비를 자동으로 점검해요.</p>
+          </div>
+          <div id="qa-measured-strip" class="handoff-context-strip qa-measured-strip" aria-label="도구 실측 요약" hidden></div>
+          <ul id="qa-check-list" class="qa-check-list" hidden></ul>
+          <p class="proc-hint qa-honesty-note">정적 픽셀 기준 <strong>1차 진단</strong>이에요. 실제 게임 내 움직임·성능(ms)은 인게임 테스트로 최종 확인해 주세요.</p>
+        </div>
+
+        <div id="qa-pane-compare" role="tabpanel" aria-labelledby="qa-tab-compare" hidden>
+          <p class="proc-hint">AI가 판단한 수치(JSON 또는 답변 문구)를 붙여 넣으면 위 미리보기에 <strong>주황/빨강 마커</strong>로 겹쳐 보여 주고, 실제 픽셀(<strong>초록</strong>)과 일치하는지 자동 대조해요.</p>
+
+          <div class="qa-helper-bar">
+            <button type="button" id="qa-ai-req-copy-btn" class="btn btn-secondary btn-sm">AI에게 수치 요청 복사</button>
+            <button type="button" id="qa-ai-sample-btn" class="btn btn-ghost btn-sm">예시 수치 넣기</button>
+            <button type="button" id="qa-ai-clear-btn" class="btn btn-ghost btn-sm">지우기</button>
+            <button type="button" id="qa-ai-apply-grid-btn" class="btn btn-secondary btn-sm" hidden>AI 격자 시트 검수에 적용</button>
+            <span id="qa-ai-helper-fb" class="copy-feedback" role="status" aria-live="polite"></span>
+          </div>
+
+          <textarea
+            id="qa-ai-input"
+            class="request-input qa-ai-input"
+            rows="4"
+            aria-label="AI가 판단한 수치 붙여넣기"
+            placeholder='AI 답변이나 sprite.json 수치를 붙여 넣으세요. 예: {"width":128,"height":128,"pivot":{"x":0.5,"y":1.0},"sockets":{"head":[0.5,0.2],"rarm":[0.78,0.52]}}'
+          ></textarea>
+          <div id="qa-parse-status" class="inline-notice" role="status" aria-live="polite" hidden></div>
+
+          <div id="qa-compare-result" class="qa-compare-result" hidden>
+            <div class="qa-compare-head">
+              <span id="qa-compare-summary" class="qa-badge is-info">대조 대기 중</span>
+              <span class="qa-legend">초록 = 도구 실측 · 주황/빨강 = AI 판단</span>
+            </div>
+            <div class="qa-table-wrap">
+              <table class="qa-diff-table">
+                <thead>
+                  <tr>
+                    <th>항목</th>
+                    <th>AI 판단</th>
+                    <th>실제 측정</th>
+                    <th>판정</th>
+                  </tr>
+                </thead>
+                <tbody id="qa-diff-tbody"></tbody>
+              </table>
+            </div>
+
+            <div class="qa-human-box">
+              <div class="qa-human-row">
+                <span class="mode-group-label">사람 육안 최종 확인</span>
+                <div class="segmented-group">
+                  <button type="button" id="qa-human-pass" class="btn-seg" aria-pressed="false">일치함 · 통과</button>
+                  <button type="button" id="qa-human-mismatch" class="btn-seg" aria-pressed="false">어긋남 · 수정 필요</button>
+                </div>
+              </div>
+              <input
+                type="text"
+                id="qa-human-note"
+                class="qa-human-note"
+                aria-label="사람 육안 메모"
+                placeholder="눈으로 봤을 때 어긋난 부분 메모 (선택 · 예: 오른팔 소켓이 허공에 찍혀 있음)"
+              />
+              <div id="qa-fix-box" class="qa-fix-box" hidden>
+                <div class="copy-bar">
+                  <button type="button" id="qa-copy-fix-btn" class="btn btn-primary btn-sm">AI 불일치 수정 지시문 복사</button>
+                  <span id="qa-fix-fb" class="copy-feedback" role="status" aria-live="polite"></span>
+                </div>
+                <textarea id="qa-fix-output" class="prompt-output qa-fix-output" readonly rows="6" aria-label="AI 불일치 수정 지시문"></textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="qa-pane-sheet" role="tabpanel" aria-labelledby="qa-tab-sheet" hidden>
+          <div class="qa-sheet-controls">
+            <div class="sub-opt-row">
+              <span class="equip-usage-label">가로 칸</span>
+              <div class="segmented-group">
+                <button type="button" id="qa-cols-2" class="btn-seg" aria-pressed="false">2</button>
+                <button type="button" id="qa-cols-4" class="btn-seg" aria-pressed="false">4</button>
+                <button type="button" id="qa-cols-6" class="btn-seg is-active" aria-pressed="true">6</button>
+                <button type="button" id="qa-cols-8" class="btn-seg" aria-pressed="false">8</button>
+              </div>
+              <button type="button" id="qa-cols-auto" class="btn btn-secondary btn-sm">비율 자동 추정</button>
+            </div>
+            <div class="sub-opt-row">
+              <span class="equip-usage-label">세로 줄</span>
+              <div class="segmented-group">
+                <button type="button" id="qa-rows-1" class="btn-seg is-active" aria-pressed="true">1</button>
+                <button type="button" id="qa-rows-2" class="btn-seg" aria-pressed="false">2</button>
+                <button type="button" id="qa-rows-3" class="btn-seg" aria-pressed="false">3</button>
+                <button type="button" id="qa-rows-4" class="btn-seg" aria-pressed="false">4</button>
+              </div>
+              <label id="qa-row-select-wrap" class="qa-row-select-wrap" hidden>
+                <span>검수 행</span>
+                <select id="qa-row-select" class="role-select" aria-label="검수할 행 선택"></select>
+              </label>
+            </div>
+            <div class="sub-opt-row">
+              <span class="equip-usage-label">속도</span>
+              <div class="segmented-group">
+                <button type="button" id="qa-fps-6" class="btn-seg" aria-pressed="false">6 FPS</button>
+                <button type="button" id="qa-fps-8" class="btn-seg is-active" aria-pressed="true">8 FPS</button>
+                <button type="button" id="qa-fps-10" class="btn-seg" aria-pressed="false">10 FPS</button>
+                <button type="button" id="qa-fps-12" class="btn-seg" aria-pressed="false">12 FPS</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="qa-sheet-grid">
+            <div class="qa-anim-stage">
+              <canvas id="qa-anim-canvas" width="240" height="240" aria-label="스프라이트 시트 루프 애니메이션 미리보기"></canvas>
+              <div class="qa-anim-controls">
+                <button type="button" id="qa-anim-toggle" class="btn btn-secondary btn-sm">일시정지</button>
+                <button type="button" id="qa-anim-prev" class="btn btn-ghost btn-sm" aria-label="이전 프레임">◀</button>
+                <span id="qa-anim-frame-label" class="qa-frame-pill">1 / 6</span>
+                <button type="button" id="qa-anim-next" class="btn btn-ghost btn-sm" aria-label="다음 프레임">▶</button>
+              </div>
+              <div class="qa-anim-toggles">
+                <label class="optional-check">
+                  <input type="checkbox" id="qa-anim-guides" checked />
+                  <span>발바닥·중심 기준선</span>
+                </label>
+                <label class="optional-check">
+                  <input type="checkbox" id="qa-anim-onion" />
+                  <span>어니언 스킨 (이전 프레임 겹치기)</span>
+                </label>
+              </div>
+            </div>
+            <div class="qa-sheet-metrics-col">
+              <ul id="qa-sheet-metrics" class="qa-check-list"></ul>
+              <p class="proc-hint">누끼 처리된 원본 시트(정사각형 여백 적용 전)를 기준으로 칸을 나눠 재생해요.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section id="proc-handoff-panel" class="panel handoff-panel" aria-labelledby="handoff-heading">
         <div class="step-block-header">
           <span class="step-badge">4</span>
@@ -595,17 +752,18 @@
     </section>
   </div>
 
-  <script src="src/color-metrics.js?v=0.4.1"></script>
-  <script src="src/analysis-cache.js?v=0.4.1"></script>
-  <script src="src/image-inspector.js?v=0.4.1"></script>
-  <script src="src/state.js?v=0.4.1"></script>
-  <script src="src/parser.js?v=0.4.1"></script>
-  <script src="src/rules.js?v=0.4.1"></script>
-  <script src="src/assembler.js?v=0.4.1"></script>
-  <script src="src/storage.js?v=0.4.1"></script>
-  <script src="src/asset-processor.js?v=0.4.1"></script>
-  <script src="src/asset-handoff.js?v=0.4.1"></script>
-  <script src="src/app.js?v=0.4.1"></script>
-  <script src="src/processor-ui.js?v=0.4.1"></script>
+  <script src="src/color-metrics.js?v=0.5.0"></script>
+  <script src="src/analysis-cache.js?v=0.5.0"></script>
+  <script src="src/image-inspector.js?v=0.5.0"></script>
+  <script src="src/state.js?v=0.5.0"></script>
+  <script src="src/parser.js?v=0.5.0"></script>
+  <script src="src/rules.js?v=0.5.0"></script>
+  <script src="src/assembler.js?v=0.5.0"></script>
+  <script src="src/storage.js?v=0.5.0"></script>
+  <script src="src/asset-processor.js?v=0.5.0"></script>
+  <script src="src/asset-quality.js?v=0.5.0"></script>
+  <script src="src/asset-handoff.js?v=0.5.0"></script>
+  <script src="src/app.js?v=0.5.0"></script>
+  <script src="src/processor-ui.js?v=0.5.0"></script>
 </body>
 </html>

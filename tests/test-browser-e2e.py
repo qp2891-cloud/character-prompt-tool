@@ -732,6 +732,132 @@ def main():
                 )
                 page.set_viewport_size({"width": 1280, "height": 900})
 
+            # --- 10e1b. v0.5 Quality Gate, AI-vs-Human Metric Comparison & 2D Sheet Loop Preview ---
+            # 1) 1st-pass pixel diagnostics on ivory_char.png (currently dark custom bg active from 10e)
+            page.click("#proc-bg-checker")
+            qa_checker = page.evaluate("() => window.CPT.processor.getQualityReport()")
+            checker_contrast = next(c for c in qa_checker["checks"] if c["id"] == "bg_contrast")
+            page.click("#proc-bg-dark")
+            qa_dark = page.evaluate("() => window.CPT.processor.getQualityReport()")
+            dark_contrast = next(c for c in qa_dark["checks"] if c["id"] == "bg_contrast")
+            record(
+                "E2E-27f2 v0.5 Pixel quality gate checks 5 rules honestly (checker info -> dark ratio)",
+                len(qa_checker["checks"]) == 5
+                and checker_contrast["status"] == "info"
+                and checker_contrast["metric"] == "미확인"
+                and dark_contrast["status"] == "pass"
+                and (":1" in dark_contrast["metric"]),
+                f"checker={checker_contrast['metric']}, dark={dark_contrast['metric']}",
+            )
+
+            # 2) AI metric paste & comparison + overlay + human mismatch fix prompt
+            page.click("#qa-tab-compare")
+            page.click("#qa-ai-sample-btn")
+            cmp_sample = page.evaluate("() => window.CPT.processor.getAiComparison()")
+            bad_ai_json = json.dumps({
+                "width": 128,
+                "height": 128,
+                "transparentBg": True,
+                "pivot": {"x": 0.5, "y": 1.0},
+                "footY": 0.45,
+                "bbox": {"x": 0.05, "y": 0.05, "w": 0.35, "h": 0.35},
+                "sockets": {"head": [0.5, 0.25], "rarm": [0.02, 0.02]},
+            })
+            page.fill("#qa-ai-input", bad_ai_json)
+            page.wait_for_timeout(120)
+            cmp_bad = page.evaluate("() => window.CPT.processor.getAiComparison()")
+            diff_text = page.inner_text("#qa-diff-tbody")
+            page.click("#qa-human-mismatch")
+            page.fill("#qa-human-note", "오른팔 소켓이 허공에 찍혀 있어요")
+            fix_txt = page.input_value("#qa-fix-output")
+            page.evaluate(
+                """() => {
+                    window.__CPT_TEST_HOOKS__ = {};
+                    Object.defineProperty(navigator, 'clipboard', {
+                        configurable: true,
+                        value: {
+                            writeText: (t) => {
+                                window.__lastQaFix = t;
+                                return Promise.resolve();
+                            }
+                        }
+                    });
+                }"""
+            )
+            page.click("#qa-copy-fix-btn")
+            page.wait_for_timeout(100)
+            fix_fb = page.inner_text("#qa-fix-fb")
+            record(
+                "E2E-27f3 v0.5 AI-vs-measured comparison catches floating socket & builds fix prompt",
+                cmp_sample["summary"]["status"] == "match"
+                and cmp_bad["summary"]["status"] == "mismatch"
+                and cmp_bad["summary"]["mismatchCount"] >= 2
+                and ("허공" in diff_text)
+                and ("오른팔 소켓이 허공에 찍혀 있어요" in fix_txt)
+                and ("수정 지시문을 복사했어요" in fix_fb),
+                f"sample={cmp_sample['summary']['status']}, bad_mismatches={cmp_bad['summary']['mismatchCount']}",
+            )
+
+            # Capture desktop & mobile screenshots of AI comparison mode + top overlay preview
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.locator("#proc-preview-canvas").scroll_into_view_if_needed()
+                page.wait_for_timeout(120)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v05_overlay_preview_1280.png"), full_page=False)
+                page.locator("#proc-quality-panel").scroll_into_view_if_needed()
+                page.wait_for_timeout(120)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v05_compare_desktop_1280.png"), full_page=False)
+                page.set_viewport_size({"width": 375, "height": 812})
+                page.locator("#proc-quality-panel").scroll_into_view_if_needed()
+                page.wait_for_timeout(120)
+                qa_overflow = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                page.screenshot(path=str(SCREENSHOT_DIR / "v05_compare_mobile_375.png"), full_page=False)
+                record(
+                    "E2E-27f4 v0.5 Quality & AI compare mobile viewport (375px) has zero horizontal overflow",
+                    qa_overflow <= 1,
+                    f"overflow={qa_overflow}px",
+                )
+                page.set_viewport_size({"width": 1280, "height": 900})
+
+            # 3) 2D sprite sheet auto-detect & loop preview controls (load 384x64 walk_sheet_6f.png, then restore ivory_char)
+            page.set_input_files("#proc-file-input", str(sheet_png))
+            page.wait_for_timeout(200)
+            sheet_badge_vis = page.is_visible("#qa-sheet-badge")
+            page.click("#qa-tab-sheet")
+            page.click("#qa-cols-auto")
+            page.check("#qa-anim-onion", force=True)
+            # Pause via step button & verify frame advances
+            before_lbl = page.inner_text("#qa-anim-frame-label")
+            page.click("#qa-anim-next")
+            after_lbl = page.inner_text("#qa-anim-frame-label")
+            sheet_rep = page.evaluate("() => window.CPT.processor.getSheetReport()")
+            by_id = {c["id"]: c for c in sheet_rep["checks"]}
+            record(
+                "E2E-27f5 v0.5 2D sheet auto-detects 6 frames, detects right-edge bleed, and steps loop preview",
+                sheet_badge_vis
+                and sheet_rep["cols"] == 6
+                and len(sheet_rep["checks"]) == 3
+                and by_id["cell_coverage"]["status"] == "pass"
+                and by_id["height_consistency"]["status"] == "pass"
+                and by_id["foot_jitter"]["status"] == "warn"
+                and before_lbl != after_lbl
+                and after_lbl.endswith("/ 6"),
+                f"cols={sheet_rep['cols']}, bleed={by_id['foot_jitter']['metric']}, frame={before_lbl}->{after_lbl}",
+            )
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                page.locator("#proc-quality-panel").scroll_into_view_if_needed()
+                page.wait_for_timeout(120)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v05_sheet_desktop_1280.png"), full_page=False)
+
+            # Restore clean ivory_char.png + sprite_128 pixel_64 state for v0.4 handoff checks below
+            page.click("#qa-tab-compare")
+            page.click("#qa-ai-clear-btn")
+            page.click("#qa-tab-pixels")
+            page.set_input_files("#proc-file-input", str(ivory_char_png))
+            page.wait_for_timeout(150)
+
             # --- 10e2. v0.4 Universal 2D/3D Standalone AI Handoff Generator E2E Tests ---
             # Sync project context from prompt tab first
             page.click("#tab-prompt")
