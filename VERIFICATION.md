@@ -1,5 +1,26 @@
 # 검증 기록 — 게임 캐릭터 프롬프트 도구
 
+## v0.7 사람-AI 의도 정렬(Intent-Lock · Echo Gate) · 좌표계 계약 · 소켓 스냅 · 피치 보존 검증 (2026-12-26)
+
+- 작업 브랜치: `feat/v0.7-intent-lock-verifier` (기준: `feat/v0.6.3-human-visual-annotations` `4e13f23` — v0.6.2 `9eb9360` + v0.6.3 `4e13f23` 포함)
+- 주요 구현:
+  - `src/asset-quality.js`: `buildAiMetricsRequestPrompt()` (동적 `[의도 잠금 헤더 · Intent-Lock]` + `[실행 전 복창 게이트 · Echo-Before-Execute]`), `coordSpace: "cell" | "sheet"` 및 `referenceCell: [col, row]` 파싱·변환, `computeCellMeasuredTruth()`, `findNearestForegroundPixel()`(최근접 불투명/전경 실픽셀 스냅), `compareAiMetricsWithAsset()` 확장(셀 기준 대조·미기재 경고·허공 소켓 스냅·행 수 대조), `buildSampleAiMetricsJson()`(시트 `cell [0,0]` 실측 기반 생성), `buildDiscrepancyFixPrompt()`(`[의도 잠금 헤더]` + `[추천 소켓 실픽셀 스냅 좌표]` + 3줄 복창 지시).
+  - `src/asset-handoff.js` / `src/model3d-inspector.js`: 4개 에셋화 모드 및 3D 수치 요청·수정 지시문에 `[의도 잠금 헤더 · Intent-Lock]` + `[실행 전 복창 게이트 · Echo-Before-Execute]` 통합(`고정 외형` 모드에서 `Base Body`/`anchors.json` 미포함 원칙 및 금지 외부 툴명 0건 유지).
+  - `src/asset-processor.js`: `resolvedCell` 시안 박스, `socketSnaps` 초록 점선 화살표·스냅 마커, 셀 범위 한정 발바닥·중심 기준선 렌더링 추가.
+  - `src/processor-ui.js` / `src/diagnostics-ui.js` / `index.html` / `styles.css`: 다중 프레임 시트 로드 시 `원본 비율 유지 · 트림 OFF(누끼 전용)` 자동 전환 및 `is-safe` 상태 안내, `#qa-grid-mismatch-banner` + 1클릭 `[C×R 자동 맞춤]`, `[검수 오버레이 PNG 저장]`(`overlay_<파일명>.png`), 캐시 버스팅 `?v=0.7.0`.
+- 검증 결과:
+  - 단위 테스트 (`node tests/run-unit-tests.mjs`): **62 PASS / 0 FAIL / 0 SKIP** *(기존 59건 회귀 + v0.7 Intent-Lock/Echo 게이트·`coordSpace` cell/sheet/미기재·최근접 실픽셀 스냅 3건)*
+  - 브라우저 E2E (`CPT_SCREENSHOT_DIR=... python tests/test-browser-e2e.py`): **61 PASS / 0 FAIL / 0 SKIP** *(시트 피치 자동 보존·수동 트림 경고/복구·`8×5` 불일치 배너 1클릭 동기화·동적 Intent-Lock 요청·`coordSpace: "cell"` 11건 일치·허공 소켓 스냅 및 `460×460` 오버레이 PNG 내보내기·금지 외부 툴명 0건·외부 HTTP 요청 0건·콘솔/페이지 오류 0건·모바일 `375×812` 전 뷰 가로 넘침 `0px`)*
+  - 실제 사용자 `2000×1125` `8열×5행` JPG 로컬 scratch 시각·성능 검증(저장소 미커밋):
+    - `에셋 가공`: 자동 `원본 비율 · 트림 OFF(누끼 전용)` 전환(`712.4ms`), 투명 `2000×1125` PNG(`cornerAlpha: 0`) 보존.
+    - `에셋 진단` 전송(`220.1ms`): `8×5` 자동 감지.
+    - **Before**(`6칸` 오설정 + `coordSpace` 미기재 + 원본 `1344×756` 셀 수치): 배너 표시 + 불일치 6건 + 추천 스냅 3건(`217.4ms`).
+    - **After**(`8×5` 1클릭 맞춤 + `coordSpace: "cell", referenceCell: [0,0]`): 배너 해제 + **10/10 일치, 불일치 0건, 미세 차이 0건**(`214.5ms`), 모바일 `375×812` 가로 넘침 `0px`.
+  - 시각 점검: `real5x8_before_desktop.png`, `real5x8_after_desktop.png`, `real5x8_after_mobile.png` 직접 열람 점검 완료(발바닥 기준선 및 `AI 영역` 태그 셀 범위 정렬 보정 후 재확인 완료).
+- 미검증 항목 (`NOT_VERIFIED`):
+  - 실제 외부 AI가 `[의도 잠금 헤더]` + `[실행 전 복창 게이트]`를 받아 응답할 때의 복창 준수율 및 보정 정확도
+  - Edge·Firefox·Safari, 실제 터치 모바일 기기 및 원격 GitHub Pages 실브라우저 렌더링
+
 ## v0.6.3 2D 캔버스 직접 표기(관절 14개 · 부위 점 · 부위 박스) 검증 (2026-12-26)
 
 - 작업 브랜치: `feat/v0.6.3-human-visual-annotations` (기준: `fix/v0.6.2-multirow-sheet-preview` `9eb9360`, **`main` 병합·푸시 전 로컬 커밋 상태**)

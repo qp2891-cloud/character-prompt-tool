@@ -167,6 +167,7 @@
     scalePercent: 100,
     eyedropperMode: false,
     detectedSheet: null,
+    sheetAutoPreserved: false,
     lastResult: null,
     lastPreviewRect: { dx: 0, dy: 0, drawW: 0, drawH: 0 },
     handoff: AH ? AH.getDefaultHandoffOptions() : null,
@@ -227,8 +228,13 @@
   }
 
   function buildProcessorInfoForHandoff() {
+    var ds = state.detectedSheet;
     return {
       hasSource: Boolean(state.sourceCanvas),
+      isTransparent: Boolean(state.bgRemoveEnabled || (state.detectedColor && state.detectedColor.allTransparent)),
+      likelySheet: Boolean(ds && ds.likelySheet),
+      detectedCols: ds && ds.cols ? ds.cols : 1,
+      detectedRows: ds && ds.rows ? ds.rows : 1,
       filename: AP.buildOutputFilename(state),
       outputWidth: state.lastResult ? state.lastResult.width : 0,
       outputHeight: state.lastResult ? state.lastResult.height : 0,
@@ -493,16 +499,21 @@
 
     if (el.procSheetGuard) {
       var ds = state.detectedSheet;
-      var showSheetGuard = Boolean(
-        state.sourceCanvas &&
-        ds &&
-        ds.likelySheet &&
-        (state.preset !== "original" || state.trimEnabled)
-      );
+      var showSheetGuard = Boolean(state.sourceCanvas && ds && ds.likelySheet);
+      var isSafeSheet = Boolean(state.preset === "original" && !state.trimEnabled);
       el.procSheetGuard.hidden = !showSheetGuard;
+      el.procSheetGuard.classList.toggle("is-safe", showSheetGuard && isSafeSheet);
       if (showSheetGuard && el.procSheetGuardText) {
-        el.procSheetGuardText.textContent =
-          "스프라이트 시트(" + ds.cols + "열 × " + ds.rows + "행)로 감지했어요. 정사각형 리사이즈나 자동 여백 자르기를 켜면 격자 간격이 어긋나요.";
+        if (isSafeSheet) {
+          el.procSheetGuardText.textContent =
+            "스프라이트 시트(" + ds.cols + "열 × " + ds.rows + "행) 감지됨 — 격자 피치 보존을 위해 '원본 비율 유지 · 트림 OFF(누끼 전용)'이 적용 중이에요.";
+        } else {
+          el.procSheetGuardText.textContent =
+            "스프라이트 시트(" + ds.cols + "열 × " + ds.rows + "행)로 감지했어요. 정사각형 리사이즈나 전체 여백 자르기를 켜면 끝열 격자 간격이 어긋나요.";
+        }
+      }
+      if (el.procSheetPreserveBtn) {
+        el.procSheetPreserveBtn.hidden = isSafeSheet;
       }
     }
 
@@ -673,7 +684,24 @@
       }
     }
     setDownloadFeedback("", "");
-    setStatus("원본 " + w + "×" + h + "px 그림을 불러왔어요. 원본 파일은 바꾸지 않아요.", "ok");
+    if (state.detectedSheet && state.detectedSheet.likelySheet) {
+      state.preset = "original";
+      state.trimEnabled = false;
+      state.sheetAutoPreserved = true;
+      if (el.trim) el.trim.checked = false;
+      setStatus(
+        "원본 " + w + "×" + h + "px 시트(" + state.detectedSheet.cols + "열 × " + state.detectedSheet.rows + "행)를 불러왔어요. 격자 피치 보존을 위해 '원본 비율 · 트림 OFF(누끼 전용)'으로 자동 전환했어요.",
+        "ok"
+      );
+    } else {
+      if (state.sheetAutoPreserved) {
+        state.preset = "square_1024";
+        state.trimEnabled = true;
+        state.sheetAutoPreserved = false;
+        if (el.trim) el.trim.checked = true;
+      }
+      setStatus("원본 " + w + "×" + h + "px 그림을 불러왔어요. 원본 파일은 바꾸지 않아요.", "ok");
+    }
     renderAll();
   }
 

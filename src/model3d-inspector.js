@@ -31,6 +31,9 @@
   var UNIX_PATH_RE = /(?:^|[\s"'(\[])\/(?:Users|home|tmp|var|mnt|opt|etc)\/[^\s"')\]\r\n]+/g;
 
   var AI_3D_METRICS_REQUEST_PROMPT = [
+    "[실행 전 복창 게이트 · Echo-Before-Execute]",
+    "수치를 계산하기 전에 대상 모델 파일명·포맷·높이(m)·바닥 기준(minY)·좌표계(3D 로컬 m 단위)를 5줄로 먼저 복창하고, 다르면 바로 멈춰 줘.",
+    "",
     "방금 제작하거나 분석한 3D 캐릭터/장비 모델(.glb/.gltf)에 대해 아래 형식의 JSON 수치만 정확하게 정리해 줘. 추정 값은 표시하고 모르면 null로 남겨 줘.",
     "```json",
     "{",
@@ -51,6 +54,50 @@
     "}",
     "```"
   ].join("\n");
+
+  function build3dAiMetricsRequestPrompt(report, characterRole) {
+    if (!report || !report.measured) return AI_3D_METRICS_REQUEST_PROMPT;
+    var m = report.measured;
+    var b = m.bbox3d || { width: 0, height: 0, depth: 0, minY: 0, minX: 0, centerX: 0, centerZ: 0 };
+    var safeFile = sanitizeText(m.filename || "model.glb") || "model.glb";
+    var roleText = characterRole === "customizable"
+      ? "장비·복장 교체형 (플레이어블)"
+      : "고정 외형 (적군·NPC)";
+    var sample = {
+      triangles: m.triangleCount,
+      height: b.height,
+      width: b.width,
+      depth: b.depth,
+      minY: b.minY,
+      animations: Array.isArray(m.animationNames) ? m.animationNames : [],
+      joints: m.jointCount,
+      materials: m.materialCount,
+      fileSizeKB: m.fileSizeKB,
+      sockets: {
+        head: [roundNum(b.centerX, 2), roundNum(b.minY + b.height * 0.85, 2), roundNum(b.centerZ, 2)],
+        rarm: [roundNum(b.minX + b.width * 0.85, 2), roundNum(b.minY + b.height * 0.55, 2), roundNum(b.centerZ, 2)]
+      },
+      notes: "관찰 요약 한 줄"
+    };
+    return [
+      "[의도 잠금 헤더 · Intent-Lock]",
+      "- 대상 파일: " + safeFile,
+      "- 모델 포맷: ." + String(m.format || "GLB").toLowerCase() + " (" + m.fileSizeKB + " KB)",
+      "- 실측 삼각형/크기: " + m.triangleCount + " tris / " + b.width + "×" + b.height + "×" + b.depth + " (minY: " + b.minY + ")",
+      "- 본·모션 수: 본 " + m.jointCount + "개 · 모션 " + m.animationCount + "개",
+      "- 좌표계 기준: 3D 로컬 원점 (0, 0, 0), Y-Up",
+      "- 캐릭터 유형: " + roleText,
+      "- 금지 사항: 다른 모델 파일로 추정 응답 금지, 확인 못 한 값은 null 유지",
+      "",
+      "[실행 전 복창 게이트 · Echo-Before-Execute]",
+      "수치를 계산하기 전에 위 5대 전제(대상 파일·포맷·삼각형/크기·minY·좌표계)를 5줄로 먼저 복창하고, 다르면 즉시 멈춰 줘.",
+      "",
+      "복창 후 아래 JSON 형식으로 실제 측정 수치만 정리해 줘.",
+      "```json",
+      JSON.stringify(sample, null, 2),
+      "```"
+    ].join("\n");
+  }
 
   function sanitizeText(raw) {
     if (typeof raw !== "string") return "";
@@ -1179,7 +1226,10 @@
 
     var lines = [
       "[3D 모델 AI 수치 판단 vs 실측 대조 수정 요청]",
+      "",
+      "[의도 잠금 헤더 · Intent-Lock]",
       "- 대상 파일: " + safeFile,
+      "- 좌표계 기준: 3D 로컬 원점 (0, 0, 0), Y-Up",
       "- 검수 판정: " + verdict,
       ""
     ];
@@ -1195,9 +1245,10 @@
     }
     lines.push(
       "[수정 지시]",
-      "1. 위 불일치 항목을 실제 .glb/.gltf 바운딩 박스·폴리곤·애니메이션·소켓 좌표 기준으로 다시 보정해 줘.",
-      "2. 추정치 대신 실제 측정 JSON 수치를 다시 보고해 줘.",
-      "3. 적용 후 정면·측면·후면 스크린샷을 비교해 보고해 줘."
+      "1. 적용 전 대상 파일·포맷·좌표계(Y-Up 로컬 원점)를 3줄로 복창하고, 다르면 멈추고 확인을 요청해 줘.",
+      "2. 위 불일치 항목을 실제 .glb/.gltf 바운딩 박스·폴리곤·애니메이션·소켓 좌표 기준으로 다시 보정해 줘.",
+      "3. 추정치 대신 실제 측정 JSON 수치를 다시 보고해 줘.",
+      "4. 적용 후 정면·측면·후면 스크린샷을 비교해 보고해 줘."
     );
     return lines.join("\n");
   }
@@ -1410,6 +1461,7 @@
 
   return {
     AI_3D_METRICS_REQUEST_PROMPT: AI_3D_METRICS_REQUEST_PROMPT,
+    build3dAiMetricsRequestPrompt: build3dAiMetricsRequestPrompt,
     parseGlbArrayBuffer: parseGlbArrayBuffer,
     parseGltfJsonText: parseGltfJsonText,
     parseModelFileData: parseModelFileData,

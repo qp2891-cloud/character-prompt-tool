@@ -1081,11 +1081,18 @@ def main():
                 page.set_viewport_size({"width": 1280, "height": 900})
 
             diag_body_txt = page.inner_text("body")
-            # 5) v0.6.2 Multi-row opaque solid-bg 5x8 sprite sheet guard & auto-detection
+            # 5) v0.6.2 + v0.7 Multi-row opaque solid-bg 5x8 sprite sheet auto-safe guard & auto-detection
             page.click("#tab-processor")
             page.set_input_files("#proc-file-input", str(sheet_5x8_png))
             page.wait_for_timeout(160)
             guard_vis = page.is_visible("#proc-sheet-guard")
+            guard_safe_cls = "is-safe" in (page.get_attribute("#proc-sheet-guard", "class") or "")
+            guard_safe_txt = page.inner_text("#proc-sheet-guard-text")
+            auto_preserved = page.evaluate("() => window.CPT.processor.getState()")
+            # Manually enable trim -> warning appears with preserve button, clicking it restores safe mode
+            page.check("#proc-trim", force=True)
+            page.wait_for_timeout(100)
+            guard_warn_vis = page.is_visible("#proc-sheet-preserve-btn")
             guard_txt = page.inner_text("#proc-sheet-guard-text")
             page.click("#proc-sheet-preserve-btn")
             page.wait_for_timeout(160)
@@ -1118,8 +1125,13 @@ def main():
             row_opts = page.evaluate("() => Array.from(document.querySelectorAll('#qa-row-select option')).map(o => o.textContent)")
             s58_by_id = {c["id"]: c for c in s58_rep["checks"]}
             record(
-                "E2E-27f7 v0.6.2 Opaque 5x8 sheet triggers processor guard, preserves 400x250 PNG, and auto-detects 8x5 in diagnostics",
+                "E2E-27f7 v0.6.2/v0.7 Opaque 5x8 sheet auto-preserves pitch, guards manual trim, and auto-detects 8x5 in diagnostics",
                 guard_vis
+                and guard_safe_cls
+                and ("8열 × 5행" in guard_safe_txt)
+                and auto_preserved["preset"] == "original"
+                and auto_preserved["trimEnabled"] is False
+                and guard_warn_vis
                 and ("8열 × 5행" in guard_txt)
                 and preserved_check["preset"] == "original"
                 and preserved_check["trim"] is False
@@ -1134,8 +1146,115 @@ def main():
                 and s58_by_id["cell_coverage"]["status"] == "pass"
                 and s58_by_id["height_consistency"]["status"] == "pass"
                 and s58_by_id["foot_jitter"]["status"] == "pass",
-                f"guard={guard_txt!r}, preserved={preserved_check}, s58={s58_state}",
+                f"auto={auto_preserved['preset']}/{auto_preserved['trimEnabled']}, guard_warn={guard_warn_vis}, preserved={preserved_check}, s58={s58_state}",
             )
+
+            # 6) v0.7 Intent-Lock, Echo-Before-Execute, grid mismatch banner + 1-click sync, coordSpace cell & snap overlay PNG
+            page.click("#qa-tab-compare")
+            page.click("#qa-ai-clear-btn")
+            page.click("#qa-tab-sheet")
+            page.click("#qa-cols-6")
+            page.wait_for_timeout(120)
+            gm_vis = page.is_visible("#qa-grid-mismatch-banner")
+            gm_txt = page.inner_text("#qa-grid-mismatch-text")
+            gm_btn = page.inner_text("#qa-grid-sync-btn")
+            page.click("#qa-grid-sync-btn")
+            page.wait_for_timeout(120)
+            gm_hidden_after = not page.is_visible("#qa-grid-mismatch-banner")
+            synced_state = page.evaluate("() => window.CPT.diagnostics.getSheetState()")
+
+            # Verify dynamic Intent-Lock + Echo-Before-Execute request prompt
+            page.click("#qa-tab-compare")
+            page.evaluate(
+                """() => {
+                    window.__CPT_TEST_HOOKS__ = {};
+                    Object.defineProperty(navigator, 'clipboard', {
+                        configurable: true,
+                        value: {
+                            writeText: (t) => {
+                                window.__lastAiReq = t;
+                                return Promise.resolve();
+                            }
+                        }
+                    });
+                }"""
+            )
+            page.click("#qa-ai-req-copy-btn")
+            page.wait_for_timeout(100)
+            req_txt = page.evaluate("() => window.__lastAiReq || ''")
+            # Also check sample button produces 0-mismatch coordSpace:"cell" JSON on 5x8 sheet
+            page.click("#qa-ai-sample-btn")
+            page.wait_for_timeout(120)
+            cmp_cell_ok = page.evaluate("() => window.CPT.diagnostics.getAiComparison()")
+
+            # Inject floating socket in cell (0,0) corner -> triggers nearest-pixel snap + overlay PNG export
+            float_json = json.dumps({
+                "width": 400,
+                "height": 250,
+                "cols": 8,
+                "rows": 5,
+                "transparentBg": False,
+                "coordSpace": "cell",
+                "referenceCell": [0, 0],
+                "sockets": {"rarm": [0.02, 0.5]}
+            })
+            page.fill("#qa-ai-input", float_json)
+            page.wait_for_timeout(140)
+            cmp_snap = page.evaluate("() => window.CPT.diagnostics.getAiComparison()")
+            snap_diff_txt = page.inner_text("#qa-diff-tbody")
+            snap_fix_txt = page.input_value("#qa-fix-output")
+            ov_png = page.evaluate(
+                """async () => {
+                    const blob = await window.CPT.diagnostics.exportAnnotatedPngBlob();
+                    const buf = new Uint8Array(await blob.arrayBuffer());
+                    const view = new DataView(buf.buffer);
+                    return { isPng: buf[0]===137 && buf[1]===80, w: view.getUint32(16, false), h: view.getUint32(20, false) };
+                }"""
+            )
+            record(
+                "E2E-27f8 v0.7 Grid mismatch 1-click sync, dynamic Intent-Lock request, coordSpace:cell pass & snap overlay PNG",
+                gm_vis
+                and ("8열 × 5행 감지됨" in gm_txt)
+                and ("8×5 자동 맞춤" in gm_btn)
+                and gm_hidden_after
+                and synced_state["cols"] == 8
+                and synced_state["rows"] == 5
+                and ("[의도 잠금 헤더 · Intent-Lock]" in req_txt)
+                and ("[실행 전 복창 게이트 · Echo-Before-Execute]" in req_txt)
+                and ("400×250px" in req_txt)
+                and ('"coordSpace": "cell"' in req_txt)
+                and cmp_cell_ok["summary"]["mismatchCount"] == 0
+                and len(cmp_snap["socketSnaps"]) == 1
+                and ("추천 스냅" in snap_diff_txt)
+                and ("[추천 소켓 실픽셀 스냅 좌표]" in snap_fix_txt)
+                and ov_png["isPng"] is True
+                and ov_png["w"] == 460
+                and ov_png["h"] == 460,
+                f"gm={gm_vis}/{gm_hidden_after}, cell_ok={cmp_cell_ok['summary']}, snaps={len(cmp_snap['socketSnaps'])}, png={ov_png}",
+            )
+
+            if SCREENSHOT_DIR is not None:
+                SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+                # Show grid mismatch banner + snap arrow together for visual layout check
+                page.click("#qa-tab-sheet")
+                page.click("#qa-cols-6")
+                page.click("#qa-tab-compare")
+                page.wait_for_timeout(120)
+                page.set_viewport_size({"width": 1280, "height": 900})
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(140)
+                page.screenshot(path=str(SCREENSHOT_DIR / "v07_diag_desktop_1280.png"), full_page=True)
+                page.set_viewport_size({"width": 375, "height": 812})
+                page.evaluate("() => window.scrollTo(0, 0)")
+                page.wait_for_timeout(140)
+                v07_ov = page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+                page.screenshot(path=str(SCREENSHOT_DIR / "v07_diag_mobile_375.png"), full_page=True)
+                record(
+                    "E2E-27f9 v0.7 Diagnostics mobile viewport (375px) with grid banner & snap has zero horizontal overflow",
+                    v07_ov <= 1,
+                    f"overflow={v07_ov}px",
+                )
+                page.set_viewport_size({"width": 1280, "height": 900})
 
             # Switch back to processor tab for v0.4 handoff checks below
             page.set_input_files("#proc-file-input", str(ivory_char_png))

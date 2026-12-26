@@ -2104,6 +2104,29 @@ kbd {
   margin-bottom: 10px;
 }
 
+.proc-sheet-guard.is-safe {
+  background: var(--accent-soft);
+  border-style: solid;
+  border-color: #9ec0b5;
+  color: var(--accent);
+}
+
+.qa-grid-mismatch-banner {
+  margin-bottom: 12px;
+  background: var(--warn-bg);
+  border-style: solid;
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+.diag-overlay-export-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .qa-num-input {
   width: 58px;
   padding: 4px 6px;

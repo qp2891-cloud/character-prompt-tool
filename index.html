@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>게임 캐릭터 프롬프트 도구</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23163a35'/%3E%3Cpath d='M9 9h6v6H9zm8 0h6v6h-6zM9 17h14v6H9z' fill='%23e8f2ee'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="styles.css?v=0.6.3" />
+  <link rel="stylesheet" href="styles.css?v=0.7.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -696,6 +696,10 @@
                 <input type="file" id="diag-custom-bg-input" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" class="sr-only" />
               </div>
             </div>
+            <div class="diag-overlay-export-row">
+              <button type="button" id="diag-save-overlay-btn" class="btn btn-secondary btn-sm">검수 오버레이 PNG 저장</button>
+              <span id="diag-save-overlay-fb" class="copy-feedback" role="status" aria-live="polite"></span>
+            </div>
           </div>
 
           <div id="diag-3d-stage" class="diag-stage-wrap" hidden>
@@ -720,6 +724,11 @@
             <button type="button" role="tab" id="qa-tab-auto" class="qa-subtab is-active" aria-selected="true" aria-controls="qa-pane-auto">자동 적합성 진단</button>
             <button type="button" role="tab" id="qa-tab-compare" class="qa-subtab" aria-selected="false" aria-controls="qa-pane-compare">AI 수치 대조 · 인간 검수 <span id="qa-compare-badge" class="qa-mini-badge" hidden></span></button>
             <button type="button" role="tab" id="qa-tab-sheet" class="qa-subtab" aria-selected="false" aria-controls="qa-pane-sheet">2D 시트 루프 재생 <span id="qa-sheet-badge" class="qa-mini-badge" hidden>시트 감지</span></button>
+          </div>
+
+          <div id="qa-grid-mismatch-banner" class="handoff-role-hint qa-grid-mismatch-banner" role="status" aria-live="polite" hidden>
+            <span id="qa-grid-mismatch-text"></span>
+            <button type="button" id="qa-grid-sync-btn" class="btn btn-secondary btn-sm"></button>
           </div>
 
           <div id="qa-pane-auto" role="tabpanel" aria-labelledby="qa-tab-auto">
@@ -755,7 +764,7 @@
             <div id="qa-compare-result" class="qa-compare-result" hidden>
               <div class="qa-compare-head">
                 <span id="qa-compare-summary" class="qa-badge is-info">대조 대기 중</span>
-                <span class="qa-legend">초록 = 도구 실측 · 주황/빨강 = AI 판단 · 보라 = 사람 관절 · 파랑 = 사람 부위/박스</span>
+                <span class="qa-legend">초록 = 실측/스냅 · 시안 = 기준 셀 · 주황/빨강 = AI · 보라 = 관절 · 파랑 = 부위</span>
               </div>
               <div class="qa-table-wrap">
                 <table class="qa-diff-table">
@@ -935,20 +944,20 @@
     </section>
   </div>
 
-  <script src="src/color-metrics.js?v=0.6.3"></script>
-  <script src="src/analysis-cache.js?v=0.6.3"></script>
-  <script src="src/image-inspector.js?v=0.6.3"></script>
-  <script src="src/state.js?v=0.6.3"></script>
-  <script src="src/parser.js?v=0.6.3"></script>
-  <script src="src/rules.js?v=0.6.3"></script>
-  <script src="src/assembler.js?v=0.6.3"></script>
-  <script src="src/storage.js?v=0.6.3"></script>
-  <script src="src/asset-processor.js?v=0.6.3"></script>
-  <script src="src/asset-quality.js?v=0.6.3"></script>
-  <script src="src/model3d-inspector.js?v=0.6.3"></script>
-  <script src="src/asset-handoff.js?v=0.6.3"></script>
-  <script src="src/app.js?v=0.6.3"></script>
-  <script src="src/processor-ui.js?v=0.6.3"></script>
-  <script src="src/diagnostics-ui.js?v=0.6.3"></script>
+  <script src="src/color-metrics.js?v=0.7.0"></script>
+  <script src="src/analysis-cache.js?v=0.7.0"></script>
+  <script src="src/image-inspector.js?v=0.7.0"></script>
+  <script src="src/state.js?v=0.7.0"></script>
+  <script src="src/parser.js?v=0.7.0"></script>
+  <script src="src/rules.js?v=0.7.0"></script>
+  <script src="src/assembler.js?v=0.7.0"></script>
+  <script src="src/storage.js?v=0.7.0"></script>
+  <script src="src/asset-processor.js?v=0.7.0"></script>
+  <script src="src/asset-quality.js?v=0.7.0"></script>
+  <script src="src/model3d-inspector.js?v=0.7.0"></script>
+  <script src="src/asset-handoff.js?v=0.7.0"></script>
+  <script src="src/app.js?v=0.7.0"></script>
+  <script src="src/processor-ui.js?v=0.7.0"></script>
+  <script src="src/diagnostics-ui.js?v=0.7.0"></script>
 </body>
 </html>

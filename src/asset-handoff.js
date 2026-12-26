@@ -223,24 +223,73 @@
       pixelStatusText = "픽셀화 꺼짐 (선명한 투명 PNG)";
     }
 
-    var viewpoint = sanitizeText(ctx.viewpoint || "");
+    var viewTag = sanitizeText(ctx.viewpoint || "");
     var slotCount = sanitizeText(ctx.slotCount || "");
     var equipmentNote = sanitizeText(ctx.equipmentNote || "");
     var projectBits = [];
-    if (viewpoint) projectBits.push("시점: " + viewpoint);
+    if (viewTag) projectBits.push("시점: " + viewTag);
     if (slotCount) projectBits.push("신체 슬롯: " + slotCount);
     if (equipmentNote) projectBits.push("장비 메모: " + equipmentNote);
+
+    var isSheet = Boolean(p.likelySheet && Number(p.detectedCols) > 1);
+    var detCols = isSheet ? Math.max(1, Math.round(Number(p.detectedCols) || 1)) : 1;
+    var detRows = isSheet ? Math.max(1, Math.round(Number(p.detectedRows) || 1)) : 1;
+    var transparentLabel = p.hasSource
+      ? (p.isTransparent === false ? "불투명 배경(누끼 전)" : "투명 배경(RGBA)")
+      : "투명 배경(가공 예정)";
+    var gridLabel = isSheet
+      ? detCols + "열 × " + detRows + "행 시트"
+      : "단일 기준본 (1×1)";
+    var coordSpaceLabel = isSheet
+      ? "cell (단일 셀 기준) / sheet 명시 필수"
+      : "sheet (전체 이미지 기준)";
 
     return {
       filename: filename,
       sizeLabel: sizeLabel,
       pixelStatusText: pixelStatusText,
-      viewpoint: viewpoint,
+      transparentLabel: transparentLabel,
+      gridLabel: gridLabel,
+      coordSpaceLabel: coordSpaceLabel,
+      isSheet: isSheet,
+      viewpoint: viewTag,
       slotCount: slotCount,
       equipmentNote: equipmentNote,
       projectBits: projectBits
     };
   }
+
+  function buildIntentLockLines(opts, assetCtx, dimLabel, extraLines) {
+    var isCustom = opts.characterRole === "customizable";
+    var roleText = isCustom
+      ? "장비·복장 교체형 (플레이어블)"
+      : "고정 외형 (적군·NPC)";
+    var lines = [
+      "[의도 잠금 헤더 · Intent-Lock]",
+      "- 기준 파일: " + assetCtx.filename,
+      "- 출력 규격: " + assetCtx.sizeLabel,
+      "- 투명 배경: " + assetCtx.transparentLabel,
+      "- 격자·좌표계(coordSpace): " + assetCtx.gridLabel + " · " + assetCtx.coordSpaceLabel,
+      "- 픽셀화 상태: " + assetCtx.pixelStatusText,
+      "- 차원: " + dimLabel,
+      "- 캐릭터 유형: " + roleText
+    ];
+    if (Array.isArray(extraLines)) {
+      for (var i = 0; i < extraLines.length; i++) {
+        lines.push(extraLines[i]);
+      }
+    }
+    if (assetCtx.projectBits.length > 0) {
+      lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
+    }
+    lines.push("- 금지 사항: 외부 유료·설치형 전용 툴 언급 금지 · 미첨부 조건 임의 추측 금지");
+    return lines;
+  }
+
+  var ECHO_GATE_LINES = [
+    "[실행 전 복창 게이트 · Echo-Before-Execute]",
+    "작업이나 코드를 생성하기 전에 이해한 5대 전제(기준 파일 · 해상도/투명 여부 · 격자/좌표계 · 캐릭터 유형 · 제작 차원)를 5줄로 먼저 복창해 줘. 위 의도 잠금 헤더와 하나라도 다르면 실행하지 말고 먼저 확인을 요청해 줘."
+  ];
 
   function buildContextBadges(assetCtx) {
     var badges = [
@@ -274,24 +323,16 @@
 
     var lines = [
       "[단독 AI 에셋화: 2D 동작 스프라이트 시트 → 엔진 연동]",
-      "",
-      "[에셋 정보]",
-      "- 기준 파일: " + assetCtx.filename,
-      "- 출력 규격: " + assetCtx.sizeLabel,
-      "- 픽셀화 상태: " + assetCtx.pixelStatusText
-    ];
-    if (isCustom) {
-      lines.push("- 캐릭터 유형: 장비·복장 교체형 (플레이어블) — 기본 몸체 + anchors.json 오버레이");
-    }
-    lines.push(
-      "- 대상 엔진: " + engine.label,
-      "- 필요 동작: " + actionLabels + " (" + actions.length + "종)",
-      "- 동작별 프레임 수: " + frames + "프레임"
+      ""
+    ].concat(
+      buildIntentLockLines(opts, assetCtx, "2D", [
+        "- 대상 엔진: " + engine.label,
+        "- 필요 동작: " + actionLabels + " (" + actions.length + "종)",
+        "- 동작별 프레임 수: " + frames + "프레임"
+      ]),
+      [""],
+      ECHO_GATE_LINES
     );
-
-    if (assetCtx.projectBits.length > 0) {
-      lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
-    }
 
     lines.push(
       "",
@@ -365,23 +406,15 @@
 
     var lines = [
       "[단독 AI 에셋화: 2D 다방향 시트 → 이동 방향 연동]",
-      "",
-      "[에셋 정보]",
-      "- 기준 파일: " + assetCtx.filename,
-      "- 출력 규격: " + assetCtx.sizeLabel,
-      "- 픽셀화 상태: " + assetCtx.pixelStatusText
-    ];
-    if (isCustom) {
-      lines.push("- 캐릭터 유형: 장비·복장 교체형 (플레이어블) — 기본 몸체 + anchors.json 오버레이");
-    }
-    lines.push(
-      "- 방향 구성: " + dirSet.label + " — " + dirSet.directions,
-      "- 대상 엔진: " + engine.label
+      ""
+    ].concat(
+      buildIntentLockLines(opts, assetCtx, "2D", [
+        "- 방향 구성: " + dirSet.label + " — " + dirSet.directions,
+        "- 대상 엔진: " + engine.label
+      ]),
+      [""],
+      ECHO_GATE_LINES
     );
-
-    if (assetCtx.projectBits.length > 0) {
-      lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
-    }
 
     lines.push(
       "",
@@ -481,25 +514,17 @@
 
     var lines = [
       "[단독 AI 에셋화: 3D 캐릭터 에셋화 → 엔진 연동]",
-      "",
-      "[에셋 정보]",
-      "- 기준 파일: " + assetCtx.filename,
-      "- 출력 규격: " + assetCtx.sizeLabel,
-      "- 픽셀화 상태: " + assetCtx.pixelStatusText
-    ];
-    if (isCustom) {
-      lines.push("- 캐릭터 유형: 장비·복장 교체형 (플레이어블) — 기본 몸체 + 슬롯별 본/소켓 부착");
-    }
-    lines.push(
-      "- 3D 제작 방식: " + buildMode.label,
-      "- 대상 엔진: " + engine.label,
-      "- 렌더링 스타일: " + style.label,
-      "- 필요 모션: " + motionLabels + " (" + motions.length + "종)"
+      ""
+    ].concat(
+      buildIntentLockLines(opts, assetCtx, "3D", [
+        "- 3D 제작 방식: " + buildMode.label,
+        "- 대상 엔진: " + engine.label,
+        "- 렌더링 스타일: " + style.label,
+        "- 필요 모션: " + motionLabels + " (" + motions.length + "종)"
+      ]),
+      [""],
+      ECHO_GATE_LINES
     );
-
-    if (assetCtx.projectBits.length > 0) {
-      lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
-    }
 
     lines.push(
       "",
@@ -566,24 +591,16 @@
 
     var lines = [
       "[단독 AI 에셋화: 장비·파츠(2D / 3D 공용) → 슬롯 장착 연동]",
-      "",
-      "[에셋 정보]",
-      "- 기준 파일: " + assetCtx.filename,
-      "- 출력 규격: " + assetCtx.sizeLabel,
-      "- 픽셀화 상태: " + assetCtx.pixelStatusText
-    ];
-    if (isCustom) {
-      lines.push("- 캐릭터 유형: 장비·복장 교체형 (플레이어블)");
-    }
-    lines.push(
-      "- 적용 방식: " + method.label,
-      "- 장착 슬롯: " + slot.label,
-      "- 대상 엔진: " + engine.label
+      ""
+    ].concat(
+      buildIntentLockLines(opts, assetCtx, "2D·3D 공용", [
+        "- 적용 방식: " + method.label,
+        "- 장착 슬롯: " + slot.label,
+        "- 대상 엔진: " + engine.label
+      ]),
+      [""],
+      ECHO_GATE_LINES
     );
-
-    if (assetCtx.projectBits.length > 0) {
-      lines.push("- 프로젝트 정보: " + assetCtx.projectBits.join(" · "));
-    }
 
     lines.push(
       "",

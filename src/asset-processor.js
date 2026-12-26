@@ -631,7 +631,23 @@
 
     ctx.save();
 
+    // 0. Active reference cell highlight (when coordSpace === "cell")
+    if (ov.resolvedCell && ov.resolvedCell.w > 0 && ov.resolvedCell.h > 0) {
+      var rc = ov.resolvedCell;
+      var rcx = sx(rc.x);
+      var rcy = sy(rc.y);
+      var rcw = (rc.w / aw) * drawW;
+      var rch = (rc.h / ah) * drawH;
+      ctx.strokeStyle = "rgba(14, 116, 144, 0.9)";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 3]);
+      ctx.strokeRect(rcx + 0.5, rcy + 0.5, Math.max(0, rcw - 1), Math.max(0, rch - 1));
+      drawTagLabel(ctx, "셀(" + rc.col + "," + rc.row + ")", rcx, rcy + 2, "rgba(14, 116, 144, 0.92)", "#ffffff", cw, ch);
+    }
+
     // 1. Measured (tool pixel truth) in emerald green
+    var lineX0 = ov.resolvedCell ? sx(ov.resolvedCell.x) : dx;
+    var lineX1 = ov.resolvedCell ? sx(ov.resolvedCell.x + ov.resolvedCell.w) : dx + drawW;
     if (ov.showMeasured && ov.measuredBbox && !ov.measuredBbox.empty) {
       var mb = ov.measuredBbox;
       var rx = sx(mb.minX);
@@ -651,8 +667,8 @@
         ctx.setLineDash([6, 4]);
         ctx.strokeStyle = "#10b981";
         ctx.lineWidth = 1.5;
-        ctx.moveTo(dx, fy);
-        ctx.lineTo(dx + drawW, fy);
+        ctx.moveTo(lineX0, fy);
+        ctx.lineTo(lineX1, fy);
         ctx.stroke();
       }
 
@@ -662,8 +678,8 @@
         ctx.setLineDash([4, 4]);
         ctx.strokeStyle = "rgba(16, 185, 129, 0.7)";
         ctx.lineWidth = 1.25;
-        ctx.moveTo(cx, dy);
-        ctx.lineTo(cx, dy + drawH);
+        ctx.moveTo(cx, ov.resolvedCell ? sy(ov.resolvedCell.y) : dy);
+        ctx.lineTo(cx, ov.resolvedCell ? sy(ov.resolvedCell.y + ov.resolvedCell.h) : dy + drawH);
         ctx.stroke();
       }
     }
@@ -681,7 +697,8 @@
         ctx.lineWidth = 2;
         ctx.setLineDash([4, 3]);
         ctx.strokeRect(arx + 0.5, ary + 0.5, Math.max(0, arw - 1), Math.max(0, arh - 1));
-        drawTagLabel(ctx, "AI 영역", arx + arw - 50, ary + 2, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
+        var aiBoxTagX = arw < 64 ? arx + arw + 3 : arx + arw - 50;
+        drawTagLabel(ctx, "AI 영역", aiBoxTagX, ary + 2, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
       }
 
       if (ai.footY && typeof ai.footY.px === "number") {
@@ -690,10 +707,12 @@
         ctx.setLineDash([4, 3]);
         ctx.strokeStyle = "#f97316";
         ctx.lineWidth = 2;
-        ctx.moveTo(dx, afy);
-        ctx.lineTo(dx + drawW, afy);
+        ctx.moveTo(lineX0, afy);
+        ctx.lineTo(lineX1, afy);
         ctx.stroke();
-        drawTagLabel(ctx, "AI 발바닥", dx + drawW - 64, afy - 19, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
+        var aiFootTagX = ov.resolvedCell ? lineX1 + 4 : dx + drawW - 64;
+        var aiFootTagY = ov.resolvedCell ? afy - 8 : afy - 19;
+        drawTagLabel(ctx, "AI 발바닥", aiFootTagX, aiFootTagY, "rgba(249, 115, 22, 0.92)", "#ffffff", cw, ch);
       }
 
       if (ai.pivot && ai.pivot.px) {
@@ -735,6 +754,36 @@
           ctx.stroke();
           drawTagLabel(ctx, key, qx + 7, qy - 8, "rgba(225, 29, 72, 0.92)", "#ffffff", cw, ch);
         }
+      }
+    }
+
+    // 2b. Nearest-foreground socket snap arrows (floating socket -> real pixel)
+    var snaps = Array.isArray(ov.socketSnaps) ? ov.socketSnaps : [];
+    if (snaps.length > 0) {
+      for (var snIdx = 0; snIdx < snaps.length; snIdx++) {
+        var sn = snaps[snIdx];
+        if (!sn || !sn.from || !sn.to) continue;
+        var fx = sx(sn.from.x);
+        var fySnap = sy(sn.from.y);
+        var tx = sx(sn.to.x);
+        var ty = sy(sn.to.y);
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = "#10b981";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(fx, fySnap);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.fillStyle = "#10b981";
+        ctx.arc(tx, ty, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        drawTagLabel(ctx, "스냅:" + sn.key, tx + 7, ty + 3, "rgba(16, 185, 129, 0.94)", "#ffffff", cw, ch);
       }
     }
 
